@@ -10,6 +10,9 @@
       "path": "../fs-patch"
     },
     {
+      "path": "../../../native/system/packages/entry"
+    },
+    {
       "path": "../../../vendor/cosmokit"
     },
     {

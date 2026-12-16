@@ -1,0 +1,57 @@
+{
+  "status": "local candidate, not a release",
+  "date": "2026-12-16",
+  "host": "HarmonyOS PC ARM64, HongMeng Kernel 1.13.0",
+  "upstream": {
+    "tag": "dsh-v0.3.0-rc.2",
+    "commit": "3c8592f5417a5cb74e52832ac656260f3a3b58ee"
+  },
+  "runtime": {
+    "file": "deepseek-harness-0.3.0-rc.2-ohos.1.tgz",
+    "commit": "3ec3ab814a32b5c864ebe055b9364802607fc052",
+    "sha256": "9a41d285996d3bc9a19e8658f85bbb2146350ace6f03ee1b7b8a0acfb46cbc3e",
+    "bytes": 151650271,
+    "files": 45270,
+    "node": "24.24.0-ohos.1",
+    "npm": "11.21.3",
+    "pnpm": "11.28.5",
+    "offline": "477 workspace projects, 1491 packages, 8 artifact gates passed, 459 client artifacts; 396 deployment policy entries verified, 708 packages added without downloads",
+    "typecheck": "Client and Host aggregate checks passed after updating the flock test double in the test tree. No runtime change.",
+    "validationToolsCommit": "2bf2432a2befaff1629ebd1490c6b0008f1ae079"
+  },
+  "app": {
+    "file": "deepseek-harness-app-0.3.0-rc.2-ohos.1.zip",
+    "commit": "37c30a9c827d54556854432fc2f38ec578367017",
+    "sha256": "15395527a348fab262fac2d3337ab5349720b91b30f63b82c05ee32fc233e5f8",
+    "bytes": 91630825,
+    "files": 324,
+    "bundle": "org.oheco.deepseekharness",
+    "versionCode": 1000013,
+    "build": "Unsigned debug HAP, command-line-tools 26.0.0.201, compile SDK 26.0.0.105, min and target API 23, 34 tasks completed",
+    "tests": "234 standalone tests passed on extracted sources; 3 repository integration checks passed. ArkUI events, message ports and file handoffs use test doubles.",
+    "login": "A signed test executable linked to the App static libraries accepted the Web process token and refused a wrong token before and after restart. The HAP was not signed or installed."
+  },
+  "verified": [
+    "Temporary oo index with only the candidate substituted: public Node and dependencies, distinct artifact origin, npm prefix with spaces, command link, version and help, private profile checks, add/remove of local file: and link: bundles, uninstall of DSH and Node.",
+    "Installed native bindings and 8 builtin IDs, lock contention, exclusive publication, ripgrep, PNG resize, Koffi, zsh PTY and bundled pnpm. The installed Cordis filesystem also read public user files, created a CSV and refused a second guarded creation.",
+    "Direct trial launcher and npm entry: real loopback Web, 401 denial, 303 token exchange, cookie and HTML/JS checks, 0700 home, 0600 credentials, same-port restart with a fresh token and retained cookie. Trial SIGINT exited 130; SIGTERM exited 0.",
+    "WASM Office conversion from the npm installation: DOCX, PPTX and XLSX. The workspace also exported and rendered Chinese DOCX, PPTX, XLSX, DOC, PPT and XLS fixtures. ExcelJS read A1, PDF.js extracted Chinese text, and PDFium rendered both pages of a color fixture with red/blue center pixels.",
+    "During integration: 52 native tests passed; the focused cross-package run passed 847 tests with 7 skipped. The Web document conversion Loader and minimal preset checks passed.",
+    "Keyless SDK profile checks: 29 tests passed in 8 files, including all 5 Web presets. These compare configurations and first requests, not an Electron GUI.",
+    "The full source export checked 22 affected translation pairs after refreshing the App link hashes, and 2515 Markdown files passed the paragraph check. The local App ZIP predates this metadata-only update."
+  ],
+  "gui": {
+    "initialRun": "Intermediate build: 897 files, 16025 passed, 33 failed, 1 skipped. Counts do not include reruns.",
+    "reruns": "The two chooser suites and sidebar version suite passed after test and build-environment fixes. Of 16 other failed files run serially, 14 passed. The unmodified palette scan also passed outside a checkout named src, where its source-path predicate excludes tests.",
+    "remaining": [
+      "Unmodified Markdown math stress test: a repeated unclosed input exceeded the 3000 ms target (3246 ms isolated).",
+      "Node PDF.js worker drawing requires @napi-rs/canvas; the locked 1.0.8 has no published OpenHarmony ARM64 or WASI binary. Independent PDFium raster checks are not a browser drawing test."
+    ]
+  },
+  "limits": [
+    "No upstream command sandbox on this host. Restricted execution fails closed. No Electron Desktop, Computer Use or native interactive Office editor.",
+    "The hoisted pnpm linker can retain a link: symlink after the bundle is disabled and removed from the manifest. file: removal cleaned up the installed copy.",
+    "Missing fonts can change layout. Actual ArkWeb display, file permissions, default application handoff, file manager behavior, clipboard and downloads require signed App acceptance.",
+    "Browser automation could not create a tab. No live model call, full doc-sync, complete type-aware lint, public DSH release or official DSH index installation is claimed."
+  ]
+}

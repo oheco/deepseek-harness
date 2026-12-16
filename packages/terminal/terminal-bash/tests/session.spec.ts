@@ -157,6 +157,31 @@ async function initialize(session: LocalPtySession, terminal: FakeTerminal): Pro
 }
 
 describe('LocalPtySession readiness and output', () => {
+  it.each([64, 4])('requires a complete zsh prompt before returning at most %i startup bytes', async (maxReadBytes) => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const session = new LocalPtySession(terminal, config({ shellDialect: 'zsh', maxReadBytes, timeoutMs: 200 }))
+    try {
+      let ready = false
+      const pending = session.initialize().then(() => { ready = true })
+      await vi.advanceTimersByTimeAsync(10)
+      expect(terminal.writes[0]).toContain('precmd()')
+      terminal.emitData(terminal.writes[0]!)
+      terminal.inspector.waiting = true
+      await vi.advanceTimersByTimeAsync(70)
+      expect(ready).toBe(false)
+      terminal.emitData('\x1b]133;D;0\x07ds')
+      await vi.advanceTimersByTimeAsync(20)
+      expect(ready).toBe(false)
+      terminal.emitData('h> ')
+      await vi.advanceTimersByTimeAsync(20)
+      await pending
+      expect(session.motd).toBe('dsh> '.slice(-maxReadBytes))
+    } finally {
+      await session.close('zsh startup test')
+    }
+  })
+
   it('polls startup and settles sends without assembling scrollback for status checks', async () => {
     vi.useFakeTimers()
     const terminal = new FakeTerminal()

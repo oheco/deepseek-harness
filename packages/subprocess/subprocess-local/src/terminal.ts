@@ -86,7 +86,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     private readonly terminal: IPty,
     private readonly inspector: ProcessInspector,
     private readonly graceMs: number,
-    private readonly platform: NodeJS.Platform = process.platform,
+    private readonly platform: NodeJS.Platform | 'openharmony' = process.platform,
     private readonly managedOwner?: BoundProcessOwner,
     private readonly resolveManagedOutcome?: (outcome: SubprocessOutcome) => SubprocessOutcome,
     private readonly shellActivity?: Pick<ShellActivity, 'inspect' | 'invalidate' | 'dispose'>,
@@ -150,11 +150,20 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     this.terminal.resize(cols, rows)
   }
 
+  private foregroundPgid(): number | undefined {
+    if (this.platform !== 'openharmony') return this.inspector.foregroundPgid(this.pid)
+    // UnixTerminal exposes the master fd on its prototype, not on the cross-platform IPty type.
+    // A closed PTY can donate its descriptor number to another session.
+    if (this.exited || !this.rootIdentity || !this.inspector.isAlive(this.rootIdentity)) return undefined
+    const fd = 'fd' in this.terminal ? this.terminal.fd : undefined
+    return typeof fd === 'number' ? this.inspector.foregroundPgid(this.pid, fd) : undefined
+  }
+
   // Local inspection is synchronous; the seam returns a promise for remote transports.
   // oxlint-disable-next-line typescript/require-await -- Preserve promise rejection semantics at the async provider contract.
   async inspectForeground(): Promise<SubprocessTerminalForeground | undefined> {
     this.descendants(this.inspector.snapshot())
-    const processGroupId = this.inspector.foregroundPgid(this.pid)
+    const processGroupId = this.foregroundPgid()
     if (processGroupId === undefined) return undefined
     return {
       processGroupId,
@@ -175,11 +184,12 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
         const root = observed.tree(this.pid).find(member => member.pid === this.pid)
         if (this.exited && this.managedRangeEmpty) state = 'idle'
         else if (descendants.length > 0) state = 'busy'
-        else if (this.exited && this.managedOwner === undefined && this.platform === 'linux' && observed.complete === true && root === undefined) {
+        else if (this.exited && this.managedOwner === undefined && observed.complete === true && root === undefined
+          && (this.platform === 'linux' || this.platform === 'openharmony')) {
           state = observed.session(this.pid).some(member => observed.alive(member)) ? 'busy' : 'idle'
         }
         else if (observed.complete === true && root?.started === this.rootIdentity?.started && root !== undefined) {
-          const foreground = this.inspector.foregroundPgid(this.pid)
+          const foreground = this.foregroundPgid()
           state = foreground === undefined ? 'unknown' : foreground === this.pid ? shell.state : 'busy'
           if (state === 'idle' && this.managedOwner !== undefined) {
             const tasks = this.managedOwner.inspectTaskCount?.()

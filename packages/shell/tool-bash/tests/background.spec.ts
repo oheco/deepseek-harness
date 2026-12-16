@@ -284,13 +284,14 @@ describe('foreground commands as jobs', () => {
 
   it('a command whose start fails reports the failure as an error result and leaves no job behind', async () => {
     const ctx = await setup()
-    vi.spyOn(ctx.shell, 'execute').mockRejectedValue(Object.assign(new Error('spawn bash ENOENT'), { code: 'ENOENT' }))
+    const program = ctx.shell.program!.executable
+    vi.spyOn(ctx.shell, 'execute').mockRejectedValue(Object.assign(new Error(`spawn ${program} ENOENT`), { code: 'ENOENT' }))
     const result = await call(ctx, { command: 'true', description: 'test command' })
     expect(result).toMatchObject({
       isError: true,
       error: { info: { name: 'SubprocessError', code: 'SUBPROCESS_SPAWN_NOT_FOUND' } },
     })
-    expect(text(result)).toBe('Error: cannot start "bash": the program or the working directory does not exist (spawn bash ENOENT)')
+    expect(text(result)).toBe(`Error: cannot start "${program}": the program or the working directory does not exist (spawn ${program} ENOENT)`)
     expect(ctx.jobs.list()).toEqual([])
   })
 

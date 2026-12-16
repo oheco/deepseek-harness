@@ -86,7 +86,7 @@ export interface Config {
   maxArchiveEntries: number
   /** Maximum total declared uncompressed OOXML bytes. */
   maxUncompressedBytes: number
-  /** Absolute font roots; omission uses the kit's platform defaults. */
+  /** Absolute font roots; omission uses /system/fonts on HarmonyOS and Kit discovery elsewhere. */
   fontDirectories?: string[]
   /** Ordered font-family preference groups; omission retains the kit defaults. */
   fontFallbacks?: string[][]
@@ -200,7 +200,8 @@ export class OfficeKit extends TypertRemoteService {
       if (new Set(renderers).size !== renderers.length) throw new Error(`renderers.${type} must not repeat a renderer.`)
     }
     if (config.renderers.office.includes('poppler')) throw new Error('renderers.office must not include poppler, which renders only pdf.')
-    const { fontDirectories, fontFallbacks, timeoutMs, maxInputBytes, maxOutputBytes, maxImageResolution,
+    const defaultFonts = String(process.platform) === 'openharmony' ? ['/system/fonts'] : undefined
+    const { fontDirectories = defaultFonts, fontFallbacks, timeoutMs, maxInputBytes, maxOutputBytes, maxImageResolution,
       maxArchiveEntries, maxUncompressedBytes, maxFontFiles, maxFontFileBytes, maxLoadedFontBytes } = config
     this.options = { timeoutMs, maxInputBytes, maxOutputBytes, maxImageResolution,
       maxArchiveEntries, maxUncompressedBytes, maxFontFiles, maxFontFileBytes, maxLoadedFontBytes,

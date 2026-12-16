@@ -1,5 +1,5 @@
 ---
-description: "The shipped shell backend for persistent terminal sessions: interactive bash or pwsh under the shared sandbox policy, with readiness detection and bounded line-oriented output."
+description: "The shell backend for persistent terminal sessions: interactive bash, zsh, or pwsh under the shared sandbox policy, with readiness detection and bounded line-oriented output."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-terminal-bash` starts a persistent interactive shell under the deployment's sandbox policy: the session stays alive across tool calls, readiness for input is detected, and bounded line-oriented output is retained for reads. It provides the `shell` backend type and supports bash on POSIX and pwsh on Windows through a `shellDialect` setting. The same backend composes with local or remote execution worlds through the mounted subprocess provider. Full-screen terminal applications are outside its line-oriented contract.
+`dsh-terminal-bash` starts a persistent interactive shell under the deployment's sandbox policy: the session stays alive across tool calls, readiness for input is detected, and bounded line-oriented output is retained for reads. The `shell` backend supports bash and zsh on POSIX and pwsh on Windows. The mounted subprocess provider determines where the shell runs. Full-screen terminal applications are outside its line-oriented contract.
 
 ## Table of Contents
 
@@ -53,7 +53,7 @@ Mount the terminal service, a subprocess provider, the sandbox and policy servic
 | Field | Default | Meaning |
 |---|---|---|
 | `backendType` | `shell` | Backend type registered on `ctx.terminals` |
-| `shellDialect` | `bash` | Interactive shell stack: `bash` or `pwsh` |
+| `shellDialect` | `zsh` on OpenHarmony without a custom path, otherwise `bash` | Interactive syntax: `bash`, `zsh`, or `pwsh` |
 | `shellPath` / `shellArgs` | per dialect | Shell executable and arguments; empty selects the dialect defaults |
 | `maxReadBytes` | `262144` | Maximum UTF-8 bytes returned by one read or settled send |
 | `timeoutMs` | `30000` | Absolute bound on one send wait |
@@ -63,7 +63,9 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Shell dialects and readiness
 
-Both dialects expose the same readiness contract, so consumers are dialect-agnostic. A send settles when the shell is ready again: after the controlled prompt is verified, after the foreground process group provably waits on stdin (Linux), after output silence (`inferred_idle`), or at the absolute `timeoutMs`. A prompt marker whose printable tail has not arrived yet holds the send on the exact path for `promptTailGraceMs` beyond `idleSilenceMs + handoffGraceMs`, because the marker and its tail are written by the same prompt render. An `inferred_idle` or `timeout` result does not prove the foreground command exited.
+When the provider reports `openharmony`, the default is `/usr/bin/zsh -f -i` without user startup files. An explicit dialect takes precedence. For a custom zsh path, set `shellDialect: zsh`; providers that do not report a platform retain Bash by default.
+
+A send settles after a verified prompt, a confirmed foreground stdin wait (Linux), output silence (`inferred_idle`), or the absolute `timeoutMs`. If a marker arrives without its printable tail, `promptTailGraceMs` extends the wait beyond `idleSilenceMs + handoffGraceMs`. Neither `inferred_idle` nor `timeout` proves that a command exited.
 
 ### Sandboxing and safe operation
 
@@ -85,7 +87,7 @@ This section explains the design behind the backend and points at the code that 
 
 ### Design concept
 
-One backend serves both dialects: bash and pwsh share the same session machinery — sanitizer, bounded buffers, readiness polling, cancellation, and teardown — and differ only in argv, environment, and prompt installation. Bash receives a private marker through `PS1` plus `PROMPT_COMMAND`. Pwsh writes a prompt function, pins UTF-8 console encoding, and publishes startup only after the backend reports `stdin_read`; echoed setup text cannot publish the shell. A zero-scrollback `@xterm/headless` instance consumes raw PTY data and returns terminal-protocol replies through the same handle, while the line sanitizer remains the only output projection.
+All dialects share the same sanitizer, bounded buffers, readiness polling, cancellation, and teardown. Bash uses `PS1` and `PROMPT_COMMAND`. Zsh disables history expansion and prompt padding; its `precmd` hook emits the OSC 133 marker and restores `dsh> ` before each prompt. Startup requires the complete marked zsh prompt, not the echoed setup command. Pwsh installs a prompt function, pins UTF-8 console encoding, and waits for `stdin_read`. A zero-scrollback `@xterm/headless` instance handles terminal-protocol replies; the line sanitizer produces the returned text.
 
 Scrollback and unread send output retain independently owned strings with incremental byte and newline counts, so sanitized slices cannot retain discarded control sequences. Appending and evicting text takes amortized time proportional to incoming text; reads assemble the retained chunks. Retention preserves code-point boundaries and counts the empty line after a trailing newline.
 
@@ -165,7 +167,7 @@ A standing-policy change appends a superseding runtime-context snapshot after re
 These limits define where the backend is a poor fit or needs special operational care. They are current package constraints, not a general shell comparison or a task backlog.
 
 - **Line-oriented output only** — a headless xterm maintains control-sequence state only for terminal-protocol replies. Returned output remains normalized to lines, and full-screen alternate-buffer interaction is unsupported.
-- **Readiness is heuristic without an exact tier** — exact stdin-wait detection depends on the mounted subprocess provider; providers that cannot prove it (macOS, Windows) settle on prompt-marker and silence/timeout readiness.
+- **Readiness without an exact stdin probe** — providers on OpenHarmony, macOS, and Windows rely on prompt markers, silence, and timeouts for sends. A replacement zsh does not inherit the `precmd` hook.
 - **pwsh bootstrap in a constrained sandbox** — the prompt function and UTF-8 pin write through `[Console]::`, which the Windows ACL sandbox's read-only mode may deny. When that prevents marker readiness, startup rejects at `timeoutMs` instead of publishing an incomplete shell.
 - **Cleanup guarantees belong to the provider** — process-tree teardown is the `SubprocessTerminalHandle` contract, not this backend's.
 - **Sessions do not survive process exit** — a harness restart destroys every session.

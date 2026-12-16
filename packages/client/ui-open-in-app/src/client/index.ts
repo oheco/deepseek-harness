@@ -4,7 +4,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 /**
  * Shared native opening controls for workspace directories, document previews,
  * delivery cards, and changed-file review. Directory choices persist in the browser;
- * file defaults and application lists come from the serving Host desktop.
+ * the local HarmonyOS App resolves its own defaults without a desktop catalog.
  */
 
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
@@ -54,14 +54,18 @@ export const inject = ['contextMenus', 'sidebarRight', 'sidebarRightTabs', 'sess
  * @param ctx - client root context.
  */
 export function apply(ctx: ClientContext): void {
-  const controller = new OpenInAppController()
-  void controller.load()
   const paths = new OpenInAppPathController(ctx.remote)
-  ctx.effect(() => () => { paths.dispose() }, 'open-in-app: association refreshes')
+  ctx.effect(() => () => { paths.dispose() }, 'open-in-app: file actions')
+  const controller = new OpenInAppController(undefined, paths.local)
+  void controller.load()
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'open-in-app: dictionaries')
   const t = ctx.locale.bind(NS)
   // Keep operation feedback visible after its initiating panel closes.
   const announcement = createOpenInAppToastSource()
+  const reportPath: OpenTargetReporter['report'] = (outcome) => {
+    // A local handoff must not announce success on another device.
+    if (outcome.kind === 'failed' || !paths.local.provided) announcement.report(outcome)
+  }
   ctx.slots.inject('contextMenu.icon', function* () {
     for (const [key, Icon] of Object.entries({
       'open-in-app.reveal': IconFolderOpenOutlineRegular, 'open-in-app.copy': IconCopyOutlineRegular,
@@ -69,7 +73,7 @@ export function apply(ctx: ClientContext): void {
     })) yield ctx.slots.register({ name: 'contextMenu.icon', key }, Icon)
     yield ctx.slots.register({ name: 'contextMenu.icon', key: 'open-in-app.application' }, ContextMenuApplicationIcon)
   })
-  registerContextMenus(ctx, paths, t, controller, announcement.report)
+  registerContextMenus(ctx, paths, t, controller, reportPath)
   registerSessionOpenWith(ctx, controller, t, announcement.report)
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay', id: 'open-in-app.toast', locale: NS,
@@ -120,11 +124,11 @@ export function apply(ctx: ClientContext): void {
   }, OpenInAppAction))
   const applications: OpenPathInjected['applications'] = (path, signal) => paths.applications(path, signal)
   const pathInjected = (): OpenPathInjected => ({
-    hooks: { openInAppDesktop: paths.desktop },
+    hooks: { openInAppDesktop: paths.desktop, openInAppLocal: paths.local },
     loadDesktop: () => paths.load(),
     openPath: (path, action, application) => paths.openPath(path, action, application),
     applications,
-    report: announcement.report,
+    report: reportPath,
   })
   ctx.slots.inject('sidebar.right.tab.document.actions', () => ctx.slots.register({
     name: 'sidebar.right.tab.document.actions',

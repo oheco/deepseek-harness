@@ -14,7 +14,8 @@ import type { ShortcutCommand } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Context } from '@deepseek-ai/cordis'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import type { ContextMenuTarget } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { LayoutController, type MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -450,6 +451,220 @@ describe('open-in-app browser half', () => {
 
   it('keeps the English dictionary key-identical to the Chinese source of truth', () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
+  })
+})
+
+describe('local App file actions', () => {
+  const sessionId = 'local' as SessionId
+  const file = { kind: 'file', value: { sessionId, path: 'note.txt' } } as const
+  const workspace = { kind: 'workspace', value: { workspaceId: 'w' as never, path: '/w', displayTitle: 'Work' } } as const
+  const ready = 'oheco-dsh-files-ready'
+
+  // The App's non-configurable property belongs to a fresh window per test, not the shared jsdom window.
+  async function localBench(early = true, apps: string[] = []) {
+    const open = vi.fn(async (_action: string, _path: string) => true)
+    const page = Object.assign(new EventTarget(), {
+      location: new URL('http://127.0.0.1:1234/#session'),
+      navigator: { userActivation: { isActive: true } },
+      event: { type: 'click', isTrusted: true },
+    })
+    Object.defineProperty(page, 'top', { value: page, configurable: true })
+    const publish = () => {
+      Object.defineProperty(page, 'ohecoDshFilesV1', { value: Object.freeze({ open }) })
+      page.dispatchEvent(new Event(ready))
+    }
+    if (early) publish()
+    const fetcher = vi.fn(async () => Response.json({ apps }))
+    vi.stubGlobal('fetch', fetcher)
+    const original = window
+    vi.stubGlobal('window', page)
+    const h = await bench().finally(() => { vi.stubGlobal('window', original) })
+    onTestFinished(async () => { await h.ctx.fiber.dispose() })
+    h.list.set({ ...h.list.getSnapshot(), ids: [sessionId], byId: {
+      [sessionId]: { id: sessionId, displayTitle: 'Work', cwd: '/w', running: false, blank: false, updatedAt: 0, retainedBy: {} },
+    } })
+    const resolve = async (target: ContextMenuTarget) => {
+      const menu = h.ctx.contextMenus.resolve(target)
+      await menu.ready
+      return menu
+    }
+    const select = async (target: ContextMenuTarget, id: string) => {
+      const menu = await resolve(target)
+      menu.select(id)
+    }
+    const face = h.ctx.slots.entries('sidebar.right.tab.document.actions')[0]!.inject!() as OpenPathInjected & Record<string, unknown>
+    const toast = toastSource(h.ctx).hooks.toast
+    return { ...h, page, open, publish, fetcher, face, resolve, select, toast }
+  }
+
+  it('uses the verified file for open, reveal and image reveal, without a desktop catalog or launch', async () => {
+    vi.mocked(isMobileDevice).mockReturnValue(true)
+    const h = await localBench()
+    h.ctx.locale.setLocale('zh')
+    const menu = await h.resolve(file)
+    expect(remote.workspaceFiles.stat).toHaveBeenCalledWith(sessionId, 'note.txt', expect.any(AbortSignal))
+    expect(menu.source.getSnapshot().map(item => item.label)).toEqual([
+      zh['menu.openInSidebar'], zh['menu.openInFloat'], zh['menu.reveal'], zh['menu.defaultApp'], zh['menu.copyPath'],
+    ])
+    expect(h.open).not.toHaveBeenCalled()
+    menu.select('open-in-app.file/open')
+    expect(h.open).toHaveBeenCalledWith('open', '/w/note.txt')
+    await h.select(file, 'open-in-app.file/reveal')
+    expect(h.open).toHaveBeenLastCalledWith('reveal', '/w/note.txt')
+    const image = await h.resolve({ kind: 'image', value: { sessionId, path: 'photo.png', url: 'https://example.com/image' } })
+    image.select('open-in-app.image/reveal')
+    expect(h.open).toHaveBeenLastCalledWith('reveal', '/w/photo.png')
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    await h.select(file, 'open-in-app.file/copyPath')
+    expect(writeText).toHaveBeenCalledWith('/w/note.txt')
+    expect(h.open).toHaveBeenCalledTimes(3)
+    expect(h.toast.getSnapshot()).toBeNull()
+    expect(h.fetcher).not.toHaveBeenCalled()
+    expect(remote.desktopFiles.canOpen).not.toHaveBeenCalled()
+    expect(remote.desktopFiles.applications).not.toHaveBeenCalled()
+    expect(remote.desktopFiles.open).not.toHaveBeenCalled()
+  })
+
+  it('reveals only the captured Workspace or a directory in its Session, keeping copy independent', async () => {
+    const h = await localBench()
+    const directory = { kind: 'directory', value: { sessionId, path: 'src' } } as const
+    const menu = await h.resolve(directory)
+    menu.select('open-in-app.directory/reveal')
+    expect(h.open).toHaveBeenCalledWith('reveal', '/w/src')
+    await h.select(workspace, 'open-in-app.workspace/reveal')
+    expect(h.open).toHaveBeenLastCalledWith('reveal', '/w')
+    for (const path of ['../other', '/outside']) {
+      const invalid = await h.resolve({ kind: 'directory', value: { sessionId, path } })
+      expect(invalid.source.getSnapshot()[0]?.disabled).toBe(true)
+      expect(invalid.source.getSnapshot()[1]?.disabled).not.toBe(true)
+      invalid.select('open-in-app.directory/reveal')
+    }
+    h.list.set({ ...h.list.getSnapshot(), ids: [], byId: {} })
+    expect((await h.resolve(directory)).source.getSnapshot()[0]?.disabled).toBe(true)
+    expect(h.open).toHaveBeenCalledTimes(2)
+    expect(h.fetcher).not.toHaveBeenCalled()
+    expect(remote.workspaceFiles.stat).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('updates live file and folder menus after a late injection (desktop=%s)', async (desktop) => {
+    remote.desktopFiles.canOpen.mockResolvedValueOnce({ ok: true, value: desktop })
+    const h = await localBench(false)
+    const menu = await h.resolve(file)
+    const folder = await h.resolve(workspace)
+    const opening = () => menu.source.getSnapshot().find(item => item.id === 'open-in-app.file/open')
+    expect(opening()?.disabled).toBe(true)
+    expect(folder.source.getSnapshot()[0]?.disabled).toBe(true)
+    h.page.dispatchEvent(new Event(ready))
+    expect(opening()?.disabled).toBe(true)
+    h.publish()
+    await vi.waitFor(() => {
+      expect(opening()).toMatchObject({ label: en['menu.defaultApp'], disabled: false })
+      expect(folder.source.getSnapshot()[0]?.disabled).toBe(false)
+    })
+    folder.select('open-in-app.workspace/reveal')
+    menu.select('open-in-app.file/open')
+    expect(h.open.mock.calls).toEqual([['reveal', '/w'], ['open', '/w/note.txt']])
+    expect(remote.desktopFiles.applications).toHaveBeenCalledTimes(desktop ? 1 : 0)
+    expect(remote.desktopFiles.open).not.toHaveBeenCalled()
+  })
+
+  it('withdraws an existing directory catalog when the App takes over', async () => {
+    const h = await localBench(false, ['finder'])
+    const menu = await h.resolve(workspace)
+    expect(menu.source.getSnapshot()[0]?.label).toBe(en['menu.finder'])
+    const session = await h.resolve({ kind: 'session', value: { sessionId, displayTitle: 'Work' } })
+    expect(session.source.getSnapshot()[0]?.children).toHaveLength(1)
+    h.publish()
+    expect(session.source.getSnapshot()).toEqual([])
+    await vi.waitFor(() => { expect(menu.source.getSnapshot()[0]?.label).toBe(en['menu.reveal']) })
+    menu.select('open-in-app.workspace/reveal')
+    expect(h.open).toHaveBeenCalledWith('reveal', '/w')
+    expect(h.fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not trust an event or a mutable object as an App capability', async () => {
+    const h = await localBench(false)
+    Object.defineProperty(h.page, 'ohecoDshFilesV1', { value: { open: h.open } })
+    h.page.dispatchEvent(new Event(ready))
+    expect(h.face.hooks.openInAppLocal.getSnapshot()).toBe(false)
+    await expect(h.face.openPath('/w/file', 'open')).resolves.toMatchObject({ kind: 'failed' })
+    expect(h.open).not.toHaveBeenCalled()
+    expect(remote.desktopFiles.open).not.toHaveBeenCalled()
+  })
+
+  it('ignores a handoff result arriving after the plugin was disposed', async () => {
+    const h = await localBench()
+    const result = Promise.withResolvers<boolean>()
+    h.open.mockReturnValueOnce(result.promise)
+    const outcome = h.face.openPath('/w/file', 'open')
+    await h.fiber.dispose()
+    result.resolve(false)
+    await expect(outcome).resolves.toEqual({ kind: 'skipped' })
+  })
+
+  it('keeps unverified paths and explicit applications out of both launch carriers', async () => {
+    const h = await localBench()
+    remote.workspaceFiles.stat.mockRejectedValueOnce(new Error('missing'))
+    const menu = await h.resolve(file)
+    expect(menu.source.getSnapshot().map(item => item.disabled === true)).toEqual([true, true, true, true, false])
+    menu.select('open-in-app.file/open')
+    for (const path of ['relative', 'file:///w/doc', '//invalid', '/w/../doc', '/w/./doc', '/w/doc\0']) {
+      await expect(h.face.openPath(path, 'open')).resolves.toEqual({ kind: 'failed', failure: 'openError' })
+    }
+    await expect(h.face.openPath('/w/doc', 'open', 'editor')).resolves.toMatchObject({ kind: 'failed' })
+    await expect(h.face.openPath('/w/doc', 'reveal', 'editor')).resolves.toMatchObject({ kind: 'failed' })
+    await expect(h.face.applications('/w/doc', new AbortController().signal)).resolves.toBeNull()
+    const directory = h.ctx.slots.entries('sidebar.right.tab.files.actions')[0]!.inject!() as OpenInAppActionInjected & Record<string, unknown>
+    await expect(directory.launch('editor', '/w')).resolves.toMatchObject({ kind: 'failed' })
+    expect(h.open).not.toHaveBeenCalled()
+    expect(h.fetcher).not.toHaveBeenCalled()
+    expect(remote.desktopFiles.open).not.toHaveBeenCalled()
+  })
+
+  it('rejects synthetic gestures and rechecks the local top-level page before handing off', async () => {
+    const h = await localBench()
+    const attempt = () => expect(h.face.openPath('/w/doc', 'open')).resolves.toMatchObject({ kind: 'failed' })
+    h.page.navigator.userActivation.isActive = false
+    await attempt()
+    h.page.navigator.userActivation.isActive = true
+    h.page.event.isTrusted = false
+    await attempt()
+    h.page.event.isTrusted = true
+    h.page.location = new URL('https://example.com/')
+    await attempt()
+    h.page.location = new URL('http://127.0.0.1:1234/')
+    Object.defineProperty(h.page, 'top', { value: {} })
+    await attempt()
+    expect(h.open).not.toHaveBeenCalled()
+    expect(remote.desktopFiles.open).not.toHaveBeenCalled()
+  })
+
+  it('reports App refusals and rejected handoffs once after dismissal, without a Host retry', async () => {
+    const h = await localBench()
+    h.open.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('disconnected'))
+    await h.select(file, 'open-in-app.file/open')
+    await vi.waitFor(() => { expect(h.toast.getSnapshot()).toEqual({ kind: 'failed', failure: 'openError', seq: 1 }) })
+    await h.select(workspace, 'open-in-app.workspace/reveal')
+    await vi.waitFor(() => { expect(h.toast.getSnapshot()).toEqual({ kind: 'failed', failure: 'revealError', seq: 2 }) })
+    expect(h.notify).not.toHaveBeenCalled()
+    expect(h.fetcher).not.toHaveBeenCalled()
+    expect(remote.desktopFiles.open).not.toHaveBeenCalled()
+  })
+
+  it('withdraws pending readiness listeners and stale gestures on plugin disposal', async () => {
+    const h = await localBench(false)
+    const listener = vi.fn()
+    const release = h.face.hooks.openInAppLocal.subscribe(listener)
+    const menu = await h.resolve(file)
+    await h.fiber.dispose()
+    h.publish()
+    expect(listener).not.toHaveBeenCalled()
+    release()
+    expect(menu.source.getSnapshot()).toEqual([])
+    await expect(h.face.openPath('/w/doc', 'reveal')).resolves.toEqual({ kind: 'skipped' })
+    expect(h.open).not.toHaveBeenCalled()
+    expect(remote.desktopFiles.open).not.toHaveBeenCalled()
   })
 })
 

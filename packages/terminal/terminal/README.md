@@ -41,6 +41,8 @@ Load the session service together with a backend and a tool package:
 - name: '@deepseek-ai/dsh-tool-terminal'
 ```
 
+`ctx.terminals.shellDialect(type)` reports the registered backend's shell syntax for new sessions. It returns `undefined` if the type is absent or the backend declares no dialect.
+
 A backend provides one stable type — the shipped shell backend provides `shell` — and the tools open sessions by that type. The shell backend additionally requires the sandbox, sandbox-policy, and subprocess providers; see its [README](../terminal-bash/README.md) for the full composition.
 
 ### What sessions give you

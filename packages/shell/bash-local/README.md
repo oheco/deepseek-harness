@@ -1,5 +1,5 @@
 ---
-description: "The default POSIX Bash executor for deployments and maintainers choosing, configuring, or debugging unconfined command execution over the shell seam."
+description: "The default POSIX shell executor for deployments and maintainers choosing, configuring, or debugging unconfined command execution."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-bash-local` is the default Bash executor for POSIX: every command runs as a fresh, non-login `bash -c` process with no rc files, so no shell state survives between calls. It applies configured budgets — working directory, timeout, output caps — to each command, classifies timeouts and cancellations, and returns bounded output with spill-file recovery when a stream overflows. Commands run with the harness process's own authority: this executor confines nothing, so compose `dsh-bash-sandbox` when commands need the sandbox capability. The model-facing `bash` tool talks to it once it is mounted.
+`dsh-bash-local` runs each command in a fresh shell: zsh on OpenHarmony and Bash on other POSIX systems. It applies a working directory, timeout, and output caps to each command, distinguishes timeouts from cancellations, and saves overflowing output to a spill file when possible. Commands run with the harness process's own authority. Use `dsh-bash-sandbox` when commands need file isolation.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount this executor when a composition needs Bash command execution on POSIX without confinement. It registers as `ctx.shell`, and the model-facing `bash` tool works over it immediately: an agent calls the tool, and the command runs as a fresh `bash -c` process with the budgets below.
+Mount this executor as `ctx.shell` for unconfined commands. When the subprocess provider reports `openharmony`, the `bash` tool runs `/usr/bin/zsh -f -c` without user startup files. Other providers, including SSH providers that do not report a platform, use `bash -c`. The caller's `SHELL` does not select the program.
 
 ### Minimal configuration
 
@@ -81,7 +81,7 @@ This section explains the design of the executor and points at the code that rea
 
 ### Design concept
 
-The executor is a Service Provider for the `ctx.shell` seam built on the subprocess capability: it owns everything bash-shaped — command defaulting and caps, deadline fusion and cause classification, the model-friendly terminal environment, and the background read merge — while managed-range mechanics (bounded spill-backed output, credential scrub, termination escalation, quiescence, and disposal) belong to the subprocess service. Every call spawns a fresh non-login `bash -c` with no rc files, so commands are deterministic and shell state never leaks between calls.
+The executor builds one argument vector from `program` for both direct and sandboxed commands. It owns command defaults and caps, deadlines and cause classification, terminal environment overrides, and merged background reads. The subprocess service owns output collection and spill files, credential scrubbing, termination, and cleanup.
 
 ### Source map
 
@@ -137,8 +137,8 @@ No direct invalidation; the named consumer owns any request-prefix changes.
 These limits define when this executor is a poor fit. They are current package constraints, not a roadmap.
 
 - **Unconfined by itself** — commands run with the harness process's authority; deployments needing confinement compose `dsh-bash-sandbox`, while per-call allow/deny/ask policy belongs on the tools' `pre-execute` waterfall.
-- **No persistent shell or PTY** — every call starts a fresh non-login `bash -c`; cwd-only persistence and interactive terminal sessions remain deferred until a real workflow requires them.
-- **POSIX-only** — the `bash` binary is hardcoded and the underlying service's group semantics are POSIX; Windows is unsupported.
+- **No persistent shell or PTY** — the working directory and shell variables do not carry over between calls.
+- **POSIX-only** — the selected executable must exist in the execution environment. A missing shell fails the launch; the executor does not try another shell.
 - **A background provider-failure note is the whole stderr stream** — `SubprocessHandle.done` can reject before or after target execution begins, and the subprocess service buffers no output for a target that never reported, so the executor serves the stage-neutral `subprocess failed before reporting an outcome: …` as the observed stderr stream (offset readers re-read it at their own offsets) and folds it into exactly one `readOutput()` delta; a consuming reader that discards that delta recovers it only through `observed.stderr`.
 
 <a id="dev-note"></a>

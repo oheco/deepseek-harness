@@ -14,7 +14,7 @@ import {
   sessionFormatCatalog,
 } from '@deepseek-ai/dsh-session-format-catalog'
 import { readdirSync, type Dirent } from 'node:fs'
-import { open, mkdir, readdir, realpath, link, rm, stat, truncate } from 'node:fs/promises'
+import { open, mkdir, readdir, realpath, rm, stat, truncate } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
@@ -52,6 +52,7 @@ import {
   JsonlGenerationSourceChangedError,
   JsonlGenerationUnsupportedMigrationError,
   prepareJsonlMigration,
+  publishNewFilePosix,
   readStableJsonlFile,
   type JsonlGenerationFormatAdapter,
   type JsonlPhysicalIdentity,
@@ -1432,23 +1433,16 @@ export class JsonlSessionPersistence extends SessionPersistence {
     await this.syncDirPosix(project)
     await this.rejectExistingLog(finalPath, id)
     const tmp = await this.writeSyncedTempFile(finalPath, content)
-    // Publish via link()+unlink(), NOT rename(): link fails with EEXIST if the
-    // final path already exists, so two processes materializing the same id
-    // concurrently cannot clobber each other. rename() would silently overwrite.
-    let linked = false
+    let published
     try {
-      await link(tmp, finalPath)
-      linked = true
-    } finally {
-      // Remove an unpublished temp on failure. After publication, defer cleanup
-      // until the directory entry is durable so cleanup cannot reject a live log.
-      /* v8 ignore next -- link failure is the TOCTOU/IO race guarded above; not reachable in test */
-      if (!linked) await rm(tmp, { force: true })
+      published = await publishNewFilePosix(tmp, finalPath)
+    } catch (error) {
+      await rm(tmp, { force: true })
+      throw error
     }
-    // link() succeeded — the log is published. fsync the directory so the new
-    // entry survives a power loss: the new link is not crash-durable until the
-    // parent directory's metadata is synced.
+    // Both POSIX operations require a directory sync before acknowledging the log.
     await this.syncDirPosix(dir)
+    if (published === 'moved') return
     // Best-effort temp cleanup: the log is already published and durable, so a
     // failure to remove the redundant temp hard link must NOT reject the
     // append. Swallow only the rm failure; nothing else of consequence runs here.
@@ -1498,10 +1492,15 @@ export class JsonlSessionPersistence extends SessionPersistence {
     const tmp = `${finalPath}.${randomBytes(6).toString('hex')}.tmp`
     const handle = await open(tmp, 'wx', 0o600)
     try {
-      await handle.writeFile(content)
-      await handle.sync()
-    } finally {
-      await handle.close()
+      try {
+        await handle.writeFile(content)
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
+    } catch (error) {
+      await rm(tmp, { force: true })
+      throw error
     }
     return tmp
   }

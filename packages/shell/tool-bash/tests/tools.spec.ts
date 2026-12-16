@@ -425,6 +425,12 @@ describe('bash tool', () => {
         .toEqual(['description', 'command'])
       expect(schema.parameters).toHaveProperty('required', ['description', 'command'])
       expect(schema.description).toContain('Provide `description` before `command` in the arguments.')
+      const zsh = String(process.platform) === 'openharmony'
+      expect(schema.description).toContain(zsh
+        ? 'Execute a local zsh command (`/usr/bin/zsh -f -c`) and return its stdout/stderr. Use zsh syntax locally; remote execution hosts use `bash -c`.'
+        : 'Execute a bash command (`bash -c`) and return its stdout/stderr.')
+      expect(schema.parameters).toHaveProperty('properties.command.description',
+        zsh ? 'The command to execute.' : 'The bash command to execute.')
     } finally {
       await ctx.fiber.dispose()
     }

@@ -1,6 +1,6 @@
 /** SQLite Session persistence and durable takeover of legacy JSONL identities. @module */
 import { createHash, randomUUID } from 'node:crypto'
-import { link, mkdir, open, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, open, readFile, readdir, rm } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Config } from './index.ts'
@@ -13,7 +13,8 @@ import type { SessionAccess, SessionPersistenceCreateOptions, SessionPersistence
   SessionPersistenceStatOptions, SessionPersistenceListOptions, SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
-import { publishNewFileWin32, ensureDurableDirectoryWin32 } from './win32.ts'
+import { ensureDurableDirectoryWin32 } from './win32.ts'
+import { publishNewFile } from './publish.ts'
 import { SqliteStore, isAbsent } from './sqlite.ts'
 import type { SessionStorageCompaction } from './vacuum.ts'
 import { builtinDerivations } from './derivations.ts'
@@ -167,19 +168,19 @@ export class SqliteSessionPersistence extends SessionPersistence {
     } catch (error: unknown) { if (!isAbsent(error)) throw error }
     const temporary = join(this.directory, `.route-${randomUUID()}.tmp`)
     const file = await open(temporary, 'wx', 0o600)
+    let moved = false
     try {
       try { await file.writeFile(JSON.stringify({ id, database: this.sqlite.path }) + '\n'); await file.sync() }
       finally { await file.close() }
       try {
-        if (process.platform === 'win32') await publishNewFileWin32(temporary, path)
-        else await link(temporary, path)
+        moved = await publishNewFile(temporary, path) === 'moved'
       } catch (error: unknown) {
         if (error !== null && typeof error === 'object' && 'code' in error && error.code === 'EEXIST') {
           this.readMarker(await readFile(path, 'utf8'), path, id)
         } else throw error
       }
       await this.syncDirectory()
-    } finally { await rm(temporary, { force: true }) }
+    } finally { if (!moved) await rm(temporary, { force: true }) }
     this.publishedRoutes.add(id)
   }
 

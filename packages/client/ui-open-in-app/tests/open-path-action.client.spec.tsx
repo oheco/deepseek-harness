@@ -43,6 +43,7 @@ function bench(over: { desktop?: boolean | null; openPath?: Bench['openPath'] } 
   const props = {
     absolutePath: ABSOLUTE_PATH,
     useOpenInAppDesktop: useSelector(desktop),
+    useOpenInAppLocal: useSelector(createSnapshotStore(false)),
     loadDesktop,
     applications: vi.fn(async () => [{ id: '/Music.app', name: 'Music', default: true, icon: null }]),
     openPath,
@@ -63,6 +64,27 @@ describe('OpenPathAction visibility', () => {
     expect(render(<OpenPathAction {...absent.props} />).container.innerHTML).toBe('')
     expect(absent.loadDesktop).not.toHaveBeenCalled()
   })
+})
+
+it.each([false, true])('uses the system default without querying associations in a local preview (empty=%s)', async (empty) => {
+  const b = bench({ desktop: false })
+  const local = { ...b.props, useOpenInAppLocal: <R,>(select: (value: boolean) => R) => select(true) }
+  if (empty) render(<OpenPathEmptyAction {...local} />)
+  else render(<OpenPathAction {...local} />)
+  const primary = screen.getByRole('button', { name: empty ? zh['path.open'] : zh['menu.defaultApp'] })
+  await act(async () => { fireEvent.click(primary) })
+  expect(b.openPath).toHaveBeenLastCalledWith(ABSOLUTE_PATH, 'open', undefined)
+  const more = screen.getByRole('button', { name: zh['path.more'] })
+  fireEvent.click(more)
+  expect(screen.getAllByRole('menuitem').map(row => row.textContent)).toEqual([zh['menu.defaultApp'], zh['path.reveal']])
+  await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: zh['menu.defaultApp'] })) })
+  expect(b.openPath).toHaveBeenLastCalledWith(ABSOLUTE_PATH, 'open', undefined)
+  fireEvent.click(more)
+  await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: zh['path.reveal'] })) })
+  expect(b.openPath).toHaveBeenLastCalledWith(ABSOLUTE_PATH, 'reveal', undefined)
+  expect(b.openPath).toHaveBeenCalledTimes(3)
+  expect(b.props.applications).not.toHaveBeenCalled()
+  expect(b.loadDesktop).not.toHaveBeenCalled()
 })
 
 describe('OpenPathAction gestures', () => {

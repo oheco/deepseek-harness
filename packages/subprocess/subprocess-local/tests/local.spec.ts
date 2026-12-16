@@ -70,6 +70,7 @@ describe('LocalSubprocessRuntime', () => {
       syncBuiltinESMExports()
       const ctx = new Context()
       fiber = await ctx.plugin(LocalSubprocessRuntime)
+      expect(ctx.subprocess.executionPlatform).toBe(process.platform)
       const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
       restorePlatform = () => { platform.mockRestore() }
       vi.stubEnv('SHELL', '/environment/shell')
@@ -87,6 +88,12 @@ describe('LocalSubprocessRuntime', () => {
       await expect(ctx.subprocess.terminalEnvironment()).resolves.toEqual({ platform: 'posix' })
       loginShell = null
       await expect(ctx.subprocess.terminalEnvironment()).resolves.toEqual({ platform: 'posix' })
+      platform.mockReturnValue('openharmony' as NodeJS.Platform)
+      await expect(ctx.subprocess.terminalEnvironment()).resolves.toEqual({ platform: 'posix', defaultShell: '/usr/bin/zsh' })
+      loginShell = '/account/shell'
+      await expect(ctx.subprocess.terminalEnvironment()).resolves.toEqual({ platform: 'posix', defaultShell: loginShell })
+      vi.stubEnv('SHELL', '/env/shell')
+      await expect(ctx.subprocess.terminalEnvironment()).resolves.toEqual({ platform: 'posix', defaultShell: '/env/shell' })
       platform.mockReturnValue('win32')
       vi.stubEnv('ComSpec', 'C:\\Windows\\System32\\cmd.exe')
       await expect(ctx.subprocess.terminalEnvironment()).resolves.toEqual({

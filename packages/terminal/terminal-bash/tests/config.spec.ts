@@ -46,6 +46,20 @@ describe('terminal-bash config', () => {
 })
 
 describe('terminal-bash dialect resolution', () => {
+  it('selects zsh only for an OpenHarmony provider or an explicit dialect', () => {
+    expect(resolveConfig({}, 'openharmony')).toMatchObject({
+      shellDialect: 'zsh', shellPath: '/usr/bin/zsh', shellArgs: ['-f', '-i'],
+    })
+    expect(resolveConfig({ shellPath: '/custom/bash' }, 'openharmony')).toMatchObject({
+      shellDialect: 'bash', shellPath: '/custom/bash', shellArgs: ['--noprofile', '--norc', '-i'],
+    })
+    expect(resolveConfig({ shellDialect: 'bash' }, 'openharmony').shellPath).toBe('/bin/bash')
+    expect(resolveConfig({ shellDialect: 'pwsh' }, 'openharmony').shellArgs).toEqual(['-NoLogo', '-NoProfile'])
+    expect(resolveConfig({ shellDialect: 'zsh', shellPath: '/custom/zsh', shellArgs: ['-i'] })).toMatchObject({
+      shellDialect: 'zsh', shellPath: '/custom/zsh', shellArgs: ['-i'],
+    })
+  })
+
   it('defaults bash argv to the interactive profile-free form', () => {
     const { shellPath, shellArgs, shellDialect } = resolveConfig({ backendType: 'shell', rows: 24, cols: 80 })
     expect(shellDialect).toBe('bash')

@@ -75,6 +75,7 @@ function childEnvironment(spec: TerminalBackendSpawnSpec, dialect: ShellDialect)
     // bootstrap instead, and NO_COLOR keeps the renderer quiet.
     return { ...common, NO_COLOR: '1' }
   }
+  if (dialect === 'zsh') return { ...common, PS1: '' }
   return {
     ...common,
     PS1: CONTROLLED_PROMPT,
@@ -95,7 +96,7 @@ function childEnvironment(spec: TerminalBackendSpawnSpec, dialect: ShellDialect)
 export const PWSH_PROMPT_SETUP =
   "function prompt { [Console]::Write([char]27 + ']133;D;' + [int]$LASTEXITCODE + [char]7); '" + CONTROLLED_PROMPT + "' }"
 
-/** The startup deadline failure shared by both dialects. */
+/** The startup deadline failure shared by all dialects. */
 function startupTimeout(): TerminalError {
   return new TerminalError('PTY shell did not reach readiness before startup timeout', 'STARTUP_TIMEOUT')
 }
@@ -122,7 +123,7 @@ async function startupSession(
 ): Promise<void> {
   let startupOperation: TerminalSendOperation | undefined
   const start = async (): Promise<void> => {
-    if (dialect === 'bash') {
+    if (dialect !== 'pwsh') {
       await session.initialize(signal)
       return
     }
@@ -187,6 +188,10 @@ async function rejectAfterStartupCleanup(error: unknown, cleanup: () => Promise<
 export class BashTerminalBackend implements TerminalBackend {
   readonly type: string
 
+  get shellDialect(): ShellDialect {
+    return this.config.shellDialect
+  }
+
   constructor(
     private readonly ctx: Context,
     private readonly config: ResolvedConfig,
@@ -235,7 +240,7 @@ export class BashTerminalBackend implements TerminalBackend {
 
 /** Register the local PTY backend. */
 export function apply(ctx: Context, config: Config): void {
-  const resolved = resolveConfig(config)
+  const resolved = resolveConfig(config, ctx.subprocess.executionPlatform)
   validateConfig(resolved)
   ctx.terminals.registerBackend(new BashTerminalBackend(ctx, resolved))
 }

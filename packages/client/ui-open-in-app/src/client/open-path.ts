@@ -1,11 +1,12 @@
 /**
- * Host desktop availability, file associations, and open/reveal actions over the desktopFiles Remote.
- * The desktop answer is read once per page; a failed read renders no control. Association answers
+ * Local App handoffs or Host desktop availability, associations and gestures over desktopFiles.
+ * The desktop answer is read once per page and cannot disable the local App. Association answers
  * are recorded per association class so menus can show them without waiting for the Host.
  */
 import { createSnapshotStore, type ObservableSnapshot, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
 import type { DesktopFileOpenRequest, NativeFileApplication } from '@deepseek-ai/dsh-api-remotes/client'
+import { LocalFiles } from './local-files.ts'
 import type { OpenInAppOutcome, OpenInAppPathFailure } from './outcome.ts'
 
 type Applications = readonly NativeFileApplication[]
@@ -33,7 +34,7 @@ function sameApplications(left: Applications, right: Applications): boolean {
   })
 }
 
-/** What a path gesture asks of the Host desktop: the default application, or the file manager showing the file. */
+/** Open the file in an application or show the target in the file manager. */
 export type OpenInAppPathAction = 'open' | 'reveal'
 
 /** The slice of the Client Remote the path actions call. */
@@ -62,6 +63,8 @@ export class OpenInAppPathController {
   readonly associations: ObservableSnapshot<ReadonlyMap<string, Applications>> = this.answers
   private loading: Promise<void> | undefined
   private readonly lifetime = new AbortController()
+  /** App readiness is independent of the Host's once-per-page desktop answer. */
+  readonly local = new LocalFiles(this.lifetime.signal)
   /** The latest background refresh; a newer refresh aborts it. */
   private refresh: AbortController | undefined
   /** Start order of the query whose answer each class holds; an earlier query never replaces a later one. */
@@ -76,30 +79,36 @@ export class OpenInAppPathController {
   constructor(private readonly remote: OpenInAppPathRemote) {}
 
   /**
-   * Read desktop availability once per controller life; concurrent calls share the read.
-   * @returns after availability is published.
+   * Concurrent controls share the Host desktop query. The local App needs no query.
+   * @returns after the Host answers, or immediately when the App provides a bridge.
    */
   load(): Promise<void> {
+    if (this.local.provided) return Promise.resolve()
     this.loading ??= this.run()
     return this.loading
   }
 
   /**
-   * Open one Host path in its default application, or reveal it in the file manager.
+   * Hand a verified path to the local App or, without its bridge, the Host desktop.
    * @param path - absolute path on the Host, as the file's metadata reports it.
    * @param action - default application open, or file-manager reveal.
-   * @param application - registered application path for an explicit open.
-   * @returns the acknowledged open or reveal, or the named failure to announce.
+   * @param application - explicit Host application, refused by the local App.
+   * @returns the acknowledged gesture, a named failure, or a skipped gesture after disposal.
    */
   async openPath(path: string, action: OpenInAppPathAction, application?: string): Promise<OpenInAppOutcome> {
-    const request: DesktopFileOpenRequest = action === 'reveal' ? { path, action } : { path, ...(application === undefined ? {} : { application }) }
+    if (this.lifetime.signal.aborted) return { kind: 'skipped' }
     let ok = false
     try {
-      ok = (await this.remote.desktopFiles.open(request)).ok
-    } catch (_hostUnreachable) {
-      // Swallows carrier rejections: a Host that cannot be reached failed the
-      // gesture like a Host that refused it, and the control announces that.
+      if (this.local.provided) {
+        ok = application === undefined && await this.local.open(action, path)
+      } else {
+        const request: DesktopFileOpenRequest = action === 'reveal' ? { path, action } : { path, ...(application === undefined ? {} : { application }) }
+        ok = (await this.remote.desktopFiles.open(request)).ok
+      }
+    } catch (_unreachable) {
+      // The control announces transport errors and refusals alike, without retrying the gesture.
     }
+    if (this.lifetime.signal.aborted) return { kind: 'skipped' }
     if (ok) return { kind: action === 'reveal' ? 'revealed' : 'opened' }
     const failure: OpenInAppPathFailure = action === 'open' ? 'openError' : 'revealError'
     return { kind: 'failed', failure }
@@ -110,9 +119,10 @@ export class OpenInAppPathController {
    * Failures remain distinct from an empty handler list and leave the recorded answer in place.
    * @param path - file path reported by the Host.
    * @param signal - lifetime of the requesting control.
-   * @returns application metadata, or null when the query fails.
+   * @returns application metadata, or null on query failure or when the App handles the path.
    */
   async applications(path: string, signal: AbortSignal): Promise<Applications | null> {
+    if (this.local.provided) return null
     const order = ++this.queries
     let result: RemoteResult<Applications>
     try {
@@ -121,7 +131,7 @@ export class OpenInAppPathController {
       // The control reports query failure and keeps file reveal available.
       return null
     }
-    if (!result.ok) return null
+    if (!result.ok || this.local.provided) return null
     this.record(associationKey(path), order, result.value)
     return result.value
   }
@@ -150,7 +160,7 @@ export class OpenInAppPathController {
     return this.applications(path, AbortSignal.any([this.lifetime.signal, refresh.signal])).then(() => {})
   }
 
-  /** Cancel background refreshes and refuse new ones; recorded answers stay readable. */
+  /** Release App listeners, cancel background refreshes and skip gestures; recorded answers stay readable. */
   dispose(): void {
     this.lifetime.abort()
   }

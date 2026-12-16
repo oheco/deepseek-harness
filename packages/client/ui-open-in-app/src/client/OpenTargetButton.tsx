@@ -33,6 +33,8 @@ export interface OpenTargetButtonProps extends OpenTargetReporter {
   readonly applications: readonly OpenTargetApplication[]
   readonly defaultId: string | undefined
   readonly failed: boolean
+  /** The system can open the file without exposing an application catalog. */
+  readonly systemDefault?: boolean
   readonly busy?: boolean
   readonly loading?: boolean
   readonly prominent?: boolean
@@ -78,7 +80,7 @@ function ApplicationIcon({ source, size = 14 }: { source: string | null; size?: 
 
 /**
  * Render identical split buttons for files and directories. File reveal always
- * stays last; it is the default only when no application is registered.
+ * stays last; it is the default only without a system default or registered application.
  * @param props - target applications, default selection, and operations.
  * @returns the control alone: its settled outcomes are announced by the seat it reports to.
  */
@@ -94,12 +96,14 @@ export function OpenTargetButton(props: OpenTargetButtonProps): ReactNode {
     ? applications.find(app => app.id === defaultId) ?? applications[0]
     : applications.find(app => app.id === defaultId)
   const disabled = pending || props.busy === true || props.loading === true
-  const hasMenu = props.loading === true || props.failed || applications.length + (kind === 'file' ? 1 : 0) > 1
-  const revealDefault = kind === 'file' && preferred === undefined && props.loading !== true
-  const primaryLabel = preferred === undefined ? t('path.reveal') : t('open.title', { app: preferred.name })
+  const hasMenu = props.systemDefault || props.loading === true || props.failed || applications.length + (kind === 'file' ? 1 : 0) > 1
+  const revealDefault = kind === 'file' && !props.systemDefault && preferred === undefined && props.loading !== true
+  const fallback = props.systemDefault ? t('menu.defaultApp') : t('path.reveal')
+  const primaryLabel = preferred === undefined ? fallback : t('open.title', { app: preferred.name })
   const run = useCallback((operation: OpenTargetOperation): void => { setMenuOpen(false); act(operation) }, [act])
   const onMenuClose = useCallback((): void => { setMenuOpen(false) }, [])
   const onMenuSelect = useCallback((id: string): void => {
+    if (id === 'default') { run({ kind: 'default' }); return }
     run(id === 'reveal' ? { kind: 'reveal' } : { kind: 'application', id: id.slice(4) })
   }, [run])
   const primary = (): void => {
@@ -124,6 +128,7 @@ export function OpenTargetButton(props: OpenTargetButtonProps): ReactNode {
       align="end"
       onClose={onMenuClose}
       items={[
+        ...(props.systemDefault ? [{ id: 'default', icon: <IconRightUpOutlineRegular />, label: t('menu.defaultApp') }] : []),
         ...applications.map(app => ({
           id: `app:${app.id}`,
           icon: <ApplicationIcon key={app.icon} source={app.icon} />,

@@ -38,7 +38,7 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { watch as chokidarWatch } from 'chokidar'
-import { mkdir, readFile, stat } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, stat, statfs } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { Document, isMap, isScalar, parseDocument, type YAMLError } from 'yaml'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -93,7 +93,7 @@ export function resolveSpec(config: Config): ResolvedSpec {
   }
 }
 
-/** Permission bits outside the owner; a credentials document must have none of them. */
+/** Permission bits outside the owner on filesystems that honor POSIX modes. */
 const GROUP_OTHER_BITS = 0o077
 
 /**
@@ -111,20 +111,37 @@ const GROUP_OTHER_BITS = 0o077
  */
 const DOCUMENT_LOCK_WAIT_MS = 30_000
 
+/** Check the fixed HMDFS identity only for the managed document in an explicitly selected shared home. */
+async function checkSharedDocument(filename: string): Promise<void> {
+  const home = dirname(filename)
+  const fail = (): Error => new Error('credentials-local: unexpected shared home, permissions or symbolic link on HMDFS')
+  if (!home.startsWith('/storage/Users/currentUser/') || process.env.DSH_HOME !== home ||
+      filename !== join(home, CREDENTIALS_FILENAME)) throw fail()
+  const root = await lstat('/storage/Users/currentUser')
+  const directory = await lstat(home)
+  if (!root.isDirectory() || !directory.isDirectory() || directory.uid !== root.uid || directory.gid !== root.gid ||
+      directory.dev !== root.dev || ![0o770, 0o771].includes(directory.mode & 0o777) ||
+      await realpath(home) !== home || (await statfs(home)).type !== 0x20200302) throw fail()
+  try {
+    const file = await lstat(filename)
+    if (!file.isFile() || file.nlink !== 1 || file.uid !== root.uid || file.gid !== root.gid ||
+        file.dev !== root.dev || (file.mode & 0o7777) !== 0o660) throw fail()
+  } catch (error) {
+    if (!isENOENT(error)) throw error
+  }
+}
+
 /**
- * Reject a credentials document other OS users can read, before its contents
- * are read at all. The provider creates and replaces the file at `0600`, but a
- * hand-written or externally generated one carries whatever umask produced it,
- * and silently serving secrets out of a world-readable file would make the
- * mode the provider promises meaningless.
- *
- * POSIX only: Windows has no mode to inspect — its ACLs are not expressible
- * here — so the check is skipped rather than faked, and the file's protection
- * there is whatever the create and replace APIs express.
+ * Check permissions before reading credentials. POSIX files must be owner-only;
+ * HMDFS projects shared modes even for files created with 0600. Windows ACLs
+ * cannot be described by POSIX modes.
  * @param filename - absolute path of the document.
- * @throws when the path hierarchy is invalid or the file exists with group or other permission bits set.
+ * @throws when the path hierarchy or permission bits violate the filesystem's policy.
  */
-async function assertOwnerOnly(filename: string): Promise<void> {
+async function checkDocumentPermissions(filename: string): Promise<void> {
+  if (String(process.platform) === 'openharmony' && filename.startsWith('/storage/Users/currentUser/')) {
+    return checkSharedDocument(filename)
+  }
   let mode: number
   try {
     mode = (await stat(filename)).mode
@@ -798,7 +815,7 @@ export class LocalCredentialProvider extends CredentialProvider {
    * the layout change without a hand edit.
    */
   private async loadInitial(): Promise<void> {
-    await assertOwnerOnly(this.spec.filename)
+    await checkDocumentPermissions(this.spec.filename)
     let text: string
     try {
       text = await readFile(this.spec.filename, 'utf8')
@@ -826,6 +843,7 @@ export class LocalCredentialProvider extends CredentialProvider {
    */
   private async migrateFlatDocument(): Promise<string> {
     return withFileLock(this.spec.filename, async () => {
+      await checkDocumentPermissions(this.spec.filename)
       const current = await readFile(this.spec.filename, 'utf8')
       const migrated = renderFlatLayoutMigration(current)
       /* v8 ignore next 2 -- the losing side of the cross-process migration race:
@@ -871,7 +889,7 @@ export class LocalCredentialProvider extends CredentialProvider {
   private async reconcileFromDisk(): Promise<void> {
     // Re-checked on every reload and before every write: an external editor or
     // a restored backup can loosen the mode after boot.
-    await assertOwnerOnly(this.spec.filename)
+    await checkDocumentPermissions(this.spec.filename)
     let text: string | undefined
     try {
       text = await readFile(this.spec.filename, 'utf8')

@@ -3702,7 +3702,7 @@ export interface Config {
   maxArchiveEntries: number
   /** Maximum total declared uncompressed OOXML bytes. */
   maxUncompressedBytes: number
-  /** Absolute font roots; omission uses the kit's platform defaults. */
+  /** Absolute font roots; omission uses /system/fonts on HarmonyOS and Kit discovery elsewhere. */
   fontDirectories?: string[]
   /** Ordered font-family preference groups; omission retains the kit defaults. */
   fontFallbacks?: string[][]
@@ -5284,11 +5284,11 @@ export interface Config {
 export interface Config {
   /** Backend registry type (default: `shell`). */
   backendType?: string
-  /** Interactive shell dialect (default: `bash`); selects the argv/env/startup defaults. */
+  /** Interactive shell dialect (default: `zsh` on OpenHarmony without a custom path, `bash` elsewhere). */
   shellDialect?: ShellDialect
-  /** Interactive shell executable (default per dialect: `/bin/bash`, or the resolved pwsh). */
+  /** Interactive shell executable (default per dialect: `/bin/bash`, `/usr/bin/zsh`, or the resolved pwsh). */
   shellPath?: string
-  /** Shell arguments (default per dialect: bash `--noprofile --norc -i`, pwsh `-NoLogo -NoProfile`). */
+  /** Shell arguments (default per dialect: bash `--noprofile --norc -i`, zsh `-f -i`, pwsh `-NoLogo -NoProfile`). */
   shellArgs?: string[]
   /** Terminal rows. */
   rows?: number
@@ -5327,7 +5327,7 @@ export interface Config {
 }
 
 /** One supported interactive shell dialect. */
-export type ShellDialect = 'bash' | 'pwsh'
+export type ShellDialect = 'bash' | 'zsh' | 'pwsh'
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-terminal-bash -->
 
@@ -5633,7 +5633,7 @@ export interface Config {
   timeoutMs?: number
   /** Maximum returned command-output characters before clipping (default 16000). */
   maxOutputChars?: number
-  /** Model-facing tool description; deployments may describe their environment. */
+  /** Model-facing tool description; `{{shell}}` expands to the backend's bash or zsh dialect. */
   description?: string
 }
 ```

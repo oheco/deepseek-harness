@@ -7,14 +7,16 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-cli
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client'
 import type { OpenInAppPathAction } from './open-path.ts'
 import type { OpenInAppOutcome } from './outcome.ts'
+import { isLocalPath } from './local-files.ts'
 import { useFileApplications } from './file-applications.ts'
 import { OpenTargetButton, type OpenTargetOperation, type OpenTargetReporter } from './OpenTargetButton.tsx'
 import type { NS } from './locales.ts'
 
-/** Desktop availability and the gesture carrier injected into both path controls. */
+/** Host desktop and local App availability with the gesture callbacks shared by both preview controls. */
 export interface OpenPathInjected extends OpenTargetReporter {
   hooks: {
     openInAppDesktop: ObservableSnapshot<boolean | null>
+    openInAppLocal: ObservableSnapshot<boolean>
   }
   loadDesktop: () => Promise<void>
   openPath: (path: string, action: OpenInAppPathAction, application?: string) => Promise<OpenInAppOutcome>
@@ -28,30 +30,31 @@ export type OpenPathActionProps =
   & InjectFace<OpenPathInjected>
 
 /** File inputs shared by the document header and its unpreviewable state. */
-type FileOpenTargetProps = Pick<OpenPathActionProps, 'absolutePath' | 'useOpenInAppDesktop' | 'loadDesktop' | 'openPath' | 'applications' | 'report' | 't'> & {
-  empty?: boolean
-}
+type FileOpenTargetProps = Pick<OpenPathActionProps,
+  'absolutePath' | 'useOpenInAppDesktop' | 'useOpenInAppLocal' | 'loadDesktop' | 'openPath' | 'applications' | 'report' | 't'>
+  & { empty?: boolean }
 
 /**
  * Resolve file associations and adapt operations without embedding platform behavior in the control.
  * @param props - verified file path, desktop query, native operations, and display variant.
- * @returns the shared opening control, or null without a desktop.
+ * @returns the shared opening control, or null when no provider can handle this path.
  */
 export function FileOpenTarget(props: FileOpenTargetProps): ReactNode {
   const desktop = props.useOpenInAppDesktop(value => value)
-  const association = useFileApplications(props.absolutePath, props.applications, desktop === true)
+  const local = props.useOpenInAppLocal(value => value)
+  const association = useFileApplications(props.absolutePath, props.applications, !local && desktop === true)
   useEffect(() => {
-    if (desktop === null) void props.loadDesktop()
-  }, [desktop, props.loadDesktop])
+    if (!local && desktop === null) void props.loadDesktop()
+  }, [local, desktop, props.loadDesktop])
   const execute = useCallback((operation: OpenTargetOperation) => props.openPath(props.absolutePath,
     operation.kind === 'reveal' ? 'reveal' : 'open',
     operation.kind === 'application' ? operation.id : undefined), [props])
-  if (desktop !== true) return null
+  if (local ? !isLocalPath(props.absolutePath) : desktop !== true) return null
   const { apps } = association
   return (
     <OpenTargetButton
       key={props.absolutePath} kind="file" applications={apps} defaultId={apps.find(app => app.default)?.id}
-      loading={association.loading} failed={association.failed}
+      systemDefault={local} loading={!local && association.loading} failed={association.failed}
       prominent={props.empty === true} t={props.t}
       refresh={association.refresh} report={props.report}
       execute={execute}

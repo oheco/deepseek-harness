@@ -4,17 +4,17 @@ import z from '@deepseek-ai/schemastery'
 import { resolvePwshPath } from '@deepseek-ai/dsh-pwsh-local'
 
 /** One supported interactive shell dialect. */
-export type ShellDialect = 'bash' | 'pwsh'
+export type ShellDialect = 'bash' | 'zsh' | 'pwsh'
 
 /** Public plugin configuration. */
 export interface Config {
   /** Backend registry type (default: `shell`). */
   backendType?: string
-  /** Interactive shell dialect (default: `bash`); selects the argv/env/startup defaults. */
+  /** Interactive shell dialect (default: `zsh` on OpenHarmony without a custom path, `bash` elsewhere). */
   shellDialect?: ShellDialect
-  /** Interactive shell executable (default per dialect: `/bin/bash`, or the resolved pwsh). */
+  /** Interactive shell executable (default per dialect: `/bin/bash`, `/usr/bin/zsh`, or the resolved pwsh). */
   shellPath?: string
-  /** Shell arguments (default per dialect: bash `--noprofile --norc -i`, pwsh `-NoLogo -NoProfile`). */
+  /** Shell arguments (default per dialect: bash `--noprofile --norc -i`, zsh `-f -i`, pwsh `-NoLogo -NoProfile`). */
   shellArgs?: string[]
   /** Terminal rows. */
   rows?: number
@@ -66,6 +66,9 @@ export const DEFAULT_BASH_ARGS = ['--noprofile', '--norc', '-i']
 /** Pwsh dialect default arguments (interactive host, profile-free). */
 export const DEFAULT_PWSH_ARGS = ['-NoLogo', '-NoProfile']
 
+const DEFAULT_ZSH_SHELL = '/usr/bin/zsh'
+const DEFAULT_ZSH_ARGS = ['-f', '-i']
+
 /**
  * Resolve the effective per-dialect shell specification. Defaulting is this
  * explicit step: an unset or empty `shellPath`/`shellArgs` selects the
@@ -73,26 +76,35 @@ export const DEFAULT_PWSH_ARGS = ['-NoLogo', '-NoProfile']
  * (Schemastery materializes an absent optional array as `[]`, so emptiness —
  * not just `undefined` — means "dialect default".)
  * @param config - Schemastery-resolved plugin configuration.
+ * @param executionPlatform - subprocess provider's platform, if known. Unknown providers retain Bash.
  * @returns the fully resolved configuration.
  */
-export function resolveConfig(config: Config): ResolvedConfig {
-  const shellDialect = config.shellDialect ?? 'bash'
+export function resolveConfig(config: Config, executionPlatform?: string): ResolvedConfig {
+  const defaultZsh = executionPlatform === 'openharmony' && (!config.shellPath || config.shellPath === DEFAULT_ZSH_SHELL)
+  const defaultDialect = defaultZsh ? 'zsh' : 'bash'
+  const shellDialect = config.shellDialect ?? defaultDialect
+  let shellPath = config.shellPath
+  if (!shellPath) {
+    if (shellDialect === 'pwsh') shellPath = resolvePwshPath()
+    else shellPath = shellDialect === 'zsh' ? DEFAULT_ZSH_SHELL : DEFAULT_BASH_SHELL
+  }
+  let shellArgs = config.shellArgs
+  if (shellArgs === undefined || shellArgs.length === 0) {
+    if (shellDialect === 'pwsh') shellArgs = DEFAULT_PWSH_ARGS
+    else shellArgs = shellDialect === 'zsh' ? DEFAULT_ZSH_ARGS : DEFAULT_BASH_ARGS
+  }
   return {
     ...(config as Required<Config>),
     shellDialect,
-    shellPath: config.shellPath !== undefined && config.shellPath.length > 0
-      ? config.shellPath
-      : (shellDialect === 'pwsh' ? resolvePwshPath() : DEFAULT_BASH_SHELL),
-    shellArgs: config.shellArgs !== undefined && config.shellArgs.length > 0
-      ? config.shellArgs
-      : (shellDialect === 'pwsh' ? DEFAULT_PWSH_ARGS : DEFAULT_BASH_ARGS),
+    shellPath,
+    shellArgs,
   }
 }
 
 /** Schemastery config exposed by the plugin. */
 export const Config: z<Config> = z.object({
   backendType: z.string().default('shell'),
-  shellDialect: z.union(['bash', 'pwsh'] as const).default('bash'),
+  shellDialect: z.union(['bash', 'zsh', 'pwsh'] as const).required(false),
   shellPath: z.string().required(false),
   shellArgs: z.array(z.string()).required(false),
   rows: z.number().default(40),

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Open a Session’s directory through **Open in** in its Header More menu or its row/title context menu. The submenu lists installed, localized applications in Host order with icons and names, without a default marker. File-tree, document-preview, and delivery controls also open files or directories through native applications. Availability, icons, and launches come from [`dsh-host-open-in-app`](../../host/open-in-app/README.md); mount both packages together. A Session without a known directory or eligible application has no Open in item.
+Open files and folders from context menus, the file tree, or document previews. The HarmonyOS App can open files in the system default application and show them in their folder. On a Host desktop, **Open in** in the Session Header More menu or row/title context menu lists installed applications for the Session directory. A Session without a known directory or eligible application has no Open in item.
 
 ## Table of Contents
 
@@ -27,11 +27,13 @@ Open a Session’s directory through **Open in** in its Header More menu or its 
 
 The compact split control is 24px high inside the document toolbar’s 28px control row, with 24px minimum segment widths; the labeled large variant keeps the standard control geometry.
 
-Mount this plugin in the Web composition beside [`dsh-host-open-in-app`](../../host/open-in-app/README.md); this row takes no config. A known Session directory and at least one installed, localized catalog application enable its Open in submenu. The document preview of [`ui-sidebar-documentpreview`](../ui-sidebar-documentpreview/README.md) shows file controls when the Host reports a desktop through `desktopFiles.canOpen`; removing this row removes all its controls and menu contributions.
+Mount this plugin in the Web composition beside [`dsh-host-open-in-app`](../../host/open-in-app/README.md); this row takes no config. A known Session directory and at least one installed, localized catalog application enable its Open in submenu. The document preview of [`ui-sidebar-documentpreview`](../ui-sidebar-documentpreview/README.md) shows file controls when the Host reports a desktop through `desktopFiles.canOpen` or the local App provides its file bridge. Removing this row removes all its controls and menu contributions.
+
+In a local HarmonyOS App session, choose **Open in default application** or **Show in folder** from the existing file context menu, or use the preview controls. Folder and Workspace menus show the selected directory. Only these native actions send the action and absolute path to the App; copying a path does not. The App resolves the default without listing applications. A refusal shows a failure toast and never retries on the Host. Opening the Web page outside the App leaves this bridge unavailable and preserves the browser or Electron client’s Host behavior.
 
 The Header entry uses the More button owned by [`ui-conversation`](../ui-conversation/README.md), with shared button behavior from [`ui-context-menu`](../ui-context-menu/README.md). Open in remains available there without the export plugin; this package supplies menu items rather than its own Header button.
 
-### What to expect
+### What to expect on a Host desktop
 
 The Session Header places **Open in** in a separated group after download and before feedback. Session-row More, row right-click, and title right-click place it after Copy session ID and before Archive. Even one application stays in a submenu. The file-tree and document headers retain their 24px-high, 9px-radius icon-only split buttons. Their tooltips name the default application or reveal action, and their menus retain the default marker. All application icons fall back to a native-open glyph when loading fails. The file-tree opener targets its owner-supplied `absolutePath` and shares application choice and launch occupancy with Session menus. Directory choices persist in `dsh.open-in-app.choice` only after successful launches; unavailable choices fall back to the first eligible application. A busy directory launch disables both the submenu parent and all application rows.
 
@@ -58,6 +60,8 @@ A file menu offers “Open in sidebar” and “Open in floating panel”, which
 
 <details>
 <summary>Implementation internals — click to expand</summary>
+
+[`LocalFiles`](src/client/local-files.ts) checks for the App’s frozen `window.ohecoDshFilesV1` on its top-level loopback page. Live menus and previews waiting for injection observe `oheco-dsh-files-ready` independently of cached desktop availability and file associations. File and image menus use the absolute path from `workspaceFiles.stat`; previews use their owner’s file metadata. Tree directories must match or descend from the captured Session directory. The Workspace row supplies its own directory. The plugin calls `open(action, path)` during user activation, without an application ID.
 
 [`session-open-with.ts`](src/client/session-open-with.ts) shares one resolver across the shared context-menu package’s `session` and `sessionHeader` targets; other contributions do not cross between those targets. The file-tree slot uses `OpenInAppAction` with its owner’s `absolutePath`; there is no independent Session-header opener slot. A page-lifetime [`controller`](src/client/controller.ts) owns availability, persisted choice, and launch POST state. Menu observers and injected component hooks read those same sources. Document-relative routes and payload types come from the Host’s browser-safe `@deepseek-ai/dsh-host-open-in-app/shared` subpath. Adapters resolve native and transport failures to named outcomes; skipped requests announce nothing.
 

@@ -129,8 +129,11 @@ function validateBashArgs(args: BashToolArgs, effectiveMode: SandboxMode | undef
   validateEscalationArgs(args.sandbox_permissions, justification)
 }
 
-function bashDescription(): string {
-  return 'Execute a bash command (`bash -c`) and return its stdout/stderr. '
+function bashDescription(zsh: string | undefined): string {
+  const command = zsh === undefined
+    ? 'Execute a bash command (`bash -c`) and return its stdout/stderr. '
+    : `Execute a local zsh command (\`${zsh} -f -c\`) and return its stdout/stderr. Use zsh syntax locally; remote execution hosts use \`bash -c\`. `
+  return command
     + 'Each call runs in a fresh shell; pass `workdir` instead of using `cd`. '
     + `Managed \`$${DSH_ENV_PREFIX}*\` variables expose current harness environment facts. `
     + 'Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. '
@@ -234,8 +237,8 @@ function toolAborted(): HarnessError {
  * with the original as `cause`; any other value, including a coded error,
  * keeps its own identity.
  */
-function launchFailure(error: unknown, signal: AbortSignal): unknown {
-  return signal.aborted && error === signal.reason ? error : subprocessSpawnFailure(error, 'bash')
+function launchFailure(error: unknown, signal: AbortSignal, executable: string): unknown {
+  return signal.aborted && error === signal.reason ? error : subprocessSpawnFailure(error, executable)
 }
 
 /** The failure of a background call in a composition without a job registry. */
@@ -277,6 +280,9 @@ export function apply(ctx: Context, config: Config = {}): void {
   // tools to collect and stop it, and the registry itself at execution time.
   const promoteOnTimeout = (config.promoteOnTimeout ?? true) && backgroundEnabled
   const defaultMode = ctx.shell.sandboxMode
+  const program = ctx.shell.program
+  const zsh = program?.dialect === 'zsh' ? program.executable : undefined
+  const executable = program?.executable ?? 'bash'
   const escalationModes: readonly SandboxMode[] = defaultMode === undefined ? [] : ESCALATION_TARGETS
   const sandboxPolicy: SandboxPolicyService | undefined = defaultMode === undefined ? undefined : ctx.get('sandboxPolicy')
   if (defaultMode !== undefined && sandboxPolicy === undefined) {
@@ -480,15 +486,15 @@ export function apply(ctx: Context, config: Config = {}): void {
       // projection would have rejected; a kill before the spawn has only its detail.
       if (process === undefined) {
         const failure = attached.failure()
-        throw failure === undefined ? new Error(view.detail) : launchFailure(failure.error, exec.signal)
+        throw failure === undefined ? new Error(view.detail) : launchFailure(failure.error, exec.signal, executable)
       }
-      const result = await process.result().catch((error: unknown) => { throw launchFailure(error, exec.signal) })
+      const result = await process.result().catch((error: unknown) => { throw launchFailure(error, exec.signal, executable) })
       const stopped = attached.stopped()
       return { kind: 'foreground' as const, ...canonicalBashResult(result, spec.workdir), ...stopped !== undefined ? { stopped } : {} }
     }
     return defineTool({
       name: 'bash',
-      description: bashDescription(),
+      description: bashDescription(zsh),
       parameters: {
         description: {
           type: 'string',
@@ -497,7 +503,10 @@ export function apply(ctx: Context, config: Config = {}): void {
             + '5-10 words (shown in the UI). Examples: "ls" → "List files in current directory"; '
             + '"git status" → "Show working tree status"; "npm install" → "Install package dependencies".',
         },
-        command: { type: 'string', required: true, description: 'The bash command to execute.' },
+        command: {
+          type: 'string', required: true,
+          description: zsh === undefined ? 'The bash command to execute.' : 'The command to execute.',
+        },
         timeoutMs: {
           type: 'number',
           description: promote
@@ -646,7 +655,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         try {
           result = await (await ctx.shell.execute(spec)).result()
         } catch (error) {
-          throw launchFailure(error, exec.signal)
+          throw launchFailure(error, exec.signal, executable)
         }
         if (result.aborted) throw toolAborted()
         return { kind: 'foreground' as const, ...canonicalBashResult(result, spec.workdir) }

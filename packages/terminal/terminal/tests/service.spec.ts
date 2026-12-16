@@ -144,13 +144,16 @@ describe('TerminalSessionService backend registry', () => {
     expectTypeOf(brandString<TerminalSessionId>('pty-1')).toEqualTypeOf<TerminalSessionIdType>()
     const ctx = await harness()
     const first = backend()
-    const dispose = ctx.terminals.registerBackend(first.provider)
+    expect(ctx.terminals.shellDialect('stub')).toBeUndefined()
+    const dispose = ctx.terminals.registerBackend({ ...first.provider, shellDialect: 'zsh' })
+    expect(ctx.terminals.shellDialect('stub')).toBe('zsh')
     expect(ctx.terminals.listBackends()).toEqual(['stub'])
     expect(() => ctx.terminals.registerBackend(backend().provider)).toThrow(TerminalError)
     const internal = ctx.terminals as unknown as { backends: Map<string, TerminalBackend> }
     internal.backends.set('stub', backend('replacement').provider)
     dispose()
     expect(ctx.terminals.listBackends()).toEqual(['stub'])
+    expect(ctx.terminals.shellDialect('stub')).toBeUndefined()
     internal.backends.clear()
   })
 

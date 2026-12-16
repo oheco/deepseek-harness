@@ -944,7 +944,28 @@ it('keeps unverified root identities unknown without leaking a failed PTY alloca
   finally { await handle.terminate() }
 })
 
-it.each(['darwin', 'linux'] as const)('retains root-exited work and respects %s session observability', async (platform) => {
+it('uses an OpenHarmony master fd only while the original shell is alive', async () => {
+  const pty = new FakePty()
+  const inspector = new FakeInspector()
+  const foreground = vi.spyOn(inspector, 'foregroundPgid')
+  const handle = new LocalTerminalHandle(pty.asPty(), inspector, 20, 'openharmony')
+  try {
+    inspector.alive.add(pty.pid)
+    await expect(handle.inspectForeground()).resolves.toBeUndefined()
+    Object.defineProperty(pty, 'fd', { value: 17 })
+    await expect(handle.signalForeground('SIGINT')).resolves.toBe(456)
+    expect(foreground).toHaveBeenCalledWith(pty.pid, 17)
+    inspector.alive.clear()
+    await expect(handle.signalForeground('SIGINT')).rejects.toThrow('cannot resolve')
+    inspector.alive.add(pty.pid)
+    pty.emitExit()
+    await expect(handle.inspectForeground()).resolves.toBeUndefined()
+    expect(foreground).toHaveBeenCalledOnce()
+    expect(inspector.groups).toEqual([[456, 'SIGINT']])
+  } finally { await handle.terminate() }
+})
+
+it.each(['darwin', 'linux', 'openharmony'] as const)('retains root-exited work and respects %s session observability', async (platform) => {
   const pty = new FakePty()
   const inspector = new FakeInspector()
   const handle = new LocalTerminalHandle(pty.asPty(), inspector, 20, platform)
@@ -959,10 +980,10 @@ it.each(['darwin', 'linux'] as const)('retains root-exited work and respects %s 
     const child = { pid: 789, started: 'orphan' }
     inspector.sessionMembers = [child]
     inspector.alive.add(789)
-    expect((await handle.inspectActivity()).state).toBe(platform === 'linux' ? 'busy' : 'unknown')
+    expect((await handle.inspectActivity()).state).toBe(platform === 'darwin' ? 'unknown' : 'busy')
     inspector.alive.clear()
     inspector.sessionMembers = []
-    expect((await handle.inspectActivity()).state).toBe(platform === 'linux' ? 'idle' : 'unknown')
+    expect((await handle.inspectActivity()).state).toBe(platform === 'darwin' ? 'unknown' : 'idle')
     expect(pty.kills).toEqual([])
   } finally { await handle.terminate() }
 })

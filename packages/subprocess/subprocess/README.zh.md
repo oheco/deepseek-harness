@@ -31,6 +31,8 @@ kind: "package-reference"
 
 每个组合由唯一一个提供方注册 `ctx.subprocess`；把它与经由它 spawn 的消费方放在一起加载——bash 执行器、LSP 主机、PTY shell 后端或进程外 subagent 后端。加载第二个提供方会快速失败（每个上下文只有一个服务，这是 Cordis 的标准行为）。
 
+如果提供方能同步确定命令的执行平台，`ctx.subprocess.executionPlatform` 就是该平台的 Node 平台名。缺失表示未知；消费方不得用宿主的 `process.platform` 代替远程或未指定的执行平台。
+
 ```yaml
 - name: '@deepseek-ai/dsh-subprocess-local'
 - name: '@deepseek-ai/dsh-bash-local'

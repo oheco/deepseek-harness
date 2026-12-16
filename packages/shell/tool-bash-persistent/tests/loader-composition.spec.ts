@@ -80,9 +80,10 @@ function text(result: { content: { type: string; text?: string }[] }): string {
   return result.content.filter(block => block.type === 'text').map(block => block.text).join('')
 }
 
-const suite = process.platform === 'linux' || process.platform === 'darwin' ? describe : describe.skip
+const openHarmony = String(process.platform) === 'openharmony'
+const suite = process.platform === 'linux' || process.platform === 'darwin' || openHarmony ? describe : describe.skip
 
-suite('persistent Bash through a real cordis.yml Loader composition', () => {
+suite('persistent shell through a real cordis.yml Loader composition', () => {
   it('preserves cwd and environment across calls', async () => {
     root = await mkdtemp(join(tmpdir(), 'dsh-persistent-bash-loader-'))
     const configPath = join(root, 'cordis.yml')
@@ -159,6 +160,9 @@ suite('persistent Bash through a real cordis.yml Loader composition', () => {
     })
 
     expect(context.tools.getAll().map(schema => schema.name)).toEqual(['bash'])
+    const dialect = openHarmony ? 'zsh' : 'bash'
+    expect(context.tools.getAll()[0]?.description).toContain(`Run commands in a persistent ${dialect} shell.`)
+    expect(context.tools.getAll()[0]?.parameters).toHaveProperty('properties.command.description', `The ${dialect} command to run. Relative path is preferred in the command.`)
     await execute('state', 'export KEEP=loader; mkdir -p nested; cd nested')
     const observed = text(await execute('observe', 'printf "cwd=%s keep=%s\\n" "$PWD" "$KEEP"'))
     expect(observed).toContain(`cwd=${join(root, 'nested')} keep=loader`)
@@ -202,13 +206,19 @@ suite('persistent Bash through a real cordis.yml Loader composition', () => {
     expect(large).toContain('<response clipped>')
     expect(large).not.toContain('beginning of this command output was dropped')
 
-    // `exec` replaces the wrapper before its end marker prints; the seam's
-    // stdin_read readiness is what returns the replacement shell's prompt
-    // instead of spinning until the tool deadline.
-    const execed = text(await execute('exec-replacement', 'exec bash --noprofile --norc -i'))
-    expect(execed).toBe('dsh> ')
+    if (openHarmony) {
+      const command = `value=${'a'.repeat(8192)}; print -r -- "\${#value}\t$ZSH_VERSION"`
+      expect(text(await execute('long-zsh', command))).toMatch(/^8192\t\d+\.\d+.*\n\[Command finished with exit code 0\]$/)
+      const terminator = await execute('paste-terminator', "value='\x1b[201~'; print -r -- \"length=${#value}\"")
+      expect(text(terminator)).toBe('length=6\n[Command finished with exit code 0]')
+    } else {
+      // The replacement Bash inherits PROMPT_COMMAND, so its prompt settles the unfinished wrapper.
+      const execed = text(await execute('exec-replacement', 'exec bash --noprofile --norc -i'))
+      expect(execed).toBe('dsh> ')
+    }
 
     const exited = text(await execute('exit', 'exit'))
+    expect(exited).toContain(`The persistent ${dialect} shell was reset`)
     expect(exited).toContain('next bash call starts from the workspace')
     expect(text(await execute('after-exit', 'printf "%s\\n" "$PWD"'))).toBe(`${root}\n[Command finished with exit code 0]`)
   }, 20_000)

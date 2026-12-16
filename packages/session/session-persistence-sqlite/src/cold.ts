@@ -1,6 +1,6 @@
 /** Durable whole-Session JSONL archives owned by the SQLite store. @module */
 import { createHash, randomUUID } from 'node:crypto'
-import { link, open, rm } from 'node:fs/promises'
+import { open, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { promisify } from 'node:util'
@@ -13,7 +13,7 @@ import type { SessionFormatEvent } from '@deepseek-ai/dsh-session-format'
 import { restoreReleasedV4Artifact } from '@deepseek-ai/dsh-session-format-v3-to-v4'
 import { SessionFormatUnsupportedError, sessionFormatVersionRefusal } from '@deepseek-ai/dsh-session-persistence'
 import { decodeEvent, decodeHeader, materializeHeader } from './codec.ts'
-import { publishNewFileWin32 } from './win32.ts'
+import { publishNewFile } from './publish.ts'
 
 /** A codec reserved for an indexed event whose payload is in a cold archive. */
 export const EVENT_CODEC_COLD = 254
@@ -73,14 +73,12 @@ export async function archiveSession(directory: string, header: SessionHeader, i
   const archive = randomUUID(), destination = join(directory, `${archive}.jsonl.zst`)
   const staging = join(directory, `${archive}.tmp`)
   const file = await open(staging, 'wx', 0o600)
+  let moved = false
   try {
     try { await file.writeFile(compressed); await file.sync() } finally { await file.close() }
-    /* v8 ignore start -- Windows uses write-through MoveFileExW instead of link and directory fsync. */
-    if (process.platform === 'win32') await publishNewFileWin32(staging, destination)
-    /* v8 ignore stop */
+    moved = await publishNewFile(staging, destination) === 'moved'
     /* v8 ignore start -- Windows cannot fsync directory handles; its write-through publication runs above. */
-    else {
-      await link(staging, destination)
+    if (process.platform !== 'win32') {
       try {
         const parent = await open(directory, 'r')
         try { await parent.sync() } finally { await parent.close() }
@@ -90,7 +88,7 @@ export async function archiveSession(directory: string, header: SessionHeader, i
       }
     }
     /* v8 ignore stop */
-  } finally { await rm(staging, { force: true }) }
+  } finally { if (!moved) await rm(staging, { force: true }) }
   return { archive, sha256: createHash('sha256').update(compressed).digest('hex'), bytes: compressed.length }
 }
 

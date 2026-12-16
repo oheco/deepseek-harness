@@ -31,6 +31,8 @@ Mount a subprocess provider in any composition that must run child processes, an
 
 One provider registers `ctx.subprocess` per composition; load it beside the consumers that spawn through it — the bash executors, the LSP host, the PTY shell backend, or an out-of-process subagent backend. Loading a second provider fails loudly (one service per context, Cordis standard).
 
+`ctx.subprocess.executionPlatform` is the Node platform name where commands run, if the provider knows it synchronously. An absent value means unknown; consumers must not substitute the host's `process.platform` for a remote or unspecified execution environment.
+
 ```yaml
 - name: '@deepseek-ai/dsh-subprocess-local'
 - name: '@deepseek-ai/dsh-bash-local'

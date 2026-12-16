@@ -328,6 +328,37 @@ describe('Linux process inspector', () => {
   })
 })
 
+describe('OpenHarmony process inspector', () => {
+  it('uses the PTY master to identify a foreground group in the shell session', () => {
+    const fake = fakeInternals()
+    fake.files.set('/proc/10/stat', stat(10, 10, 10, 0, '500', 1, 'S', 0))
+    fake.files.set('/proc/11/stat', stat(11, 11, 10, 0, '501', 10, 'S', 0))
+    fake.dirs.set('/proc', ['10', '11', '12'])
+    fake.internals.tcgetpgrp = fd => fd === 19 ? 11 : -1
+    const inspector = createProcessInspector('openharmony', 'arm64', fake.internals)
+    expect(inspector.foregroundPgid(10, 19)).toBe(11)
+    expect(inspector.foregroundPgid(10, 20)).toBeUndefined()
+    expect(inspector.foregroundPgid(10)).toBeUndefined()
+    expect(inspector.foregroundPgid(30, 19)).toBeUndefined()
+    expect(inspector.isStdinWaiting(11, 10)).toBe(false)
+    const observed = inspector.snapshot()
+    expect(observed.complete).toBe(false)
+    expect(observed.session(10)).toEqual([{ pid: 10, started: '500' }, { pid: 11, started: '501' }])
+    expect(observed.tree(10)).toEqual([{ pid: 11, started: '501' }, { pid: 10, started: '500' }])
+    fake.files.set('/proc/11/stat', stat(11, 12, 10, 0, '502'))
+    expect(inspector.foregroundPgid(10, 19)).toBeUndefined()
+    inspector.signalProcess({ pid: 11, started: '501' }, 'SIGKILL')
+    expect(fake.kills).toEqual([])
+  })
+
+  it.each([0, 1, -1])('refuses unsafe driver result %i', (value) => {
+    const fake = fakeInternals()
+    fake.internals.tcgetpgrp = () => value
+    fake.files.set(`/proc/${value}/stat`, stat(value, value, 10, 0, '501'))
+    expect(createProcessInspector('openharmony', 'arm64', fake.internals).foregroundPgid(10, 19)).toBeUndefined()
+  })
+})
+
 describe('macOS process inspector', () => {
   it('reads tpgid and process trees, contains cycles, and identity-fences signals', () => {
     const fake = fakeInternals()

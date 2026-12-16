@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-使用 `dsh-bash-sandbox` 运行每条 Bash 命令，使其文件访问受到限制，而不是使用 harness 进程的完整权限。结果会报告所选模式、被拒绝的文件操作，以及 runner 是否完整实施该模式。如果没有 runner 能实施受限模式，命令会以 `SANDBOX_UNAVAILABLE` 失败，绝不会无隔离地运行。部署需要文件隔离时选择它；网络访问和进程可见性不在其保证范围内。
+使用 `dsh-bash-sandbox` 运行文件访问受限的 Bash 或 zsh 命令。结果会报告所选模式、被拒绝的文件操作，以及 runner 是否完整实施该模式。如果没有 runner 能实施受限模式，命令会以 `SANDBOX_UNAVAILABLE` 失败，绝不会无隔离地运行。部署需要文件隔离时选择它；网络访问和进程可见性不在其保证范围内。
 
 ## 目录
 
@@ -29,7 +29,7 @@ kind: "package-reference"
 
 ### 何时选择
 
-当部署需要为 Bash 命令提供文件级隔离时选择它：已配置的策略决定默认模式与工作区根目录，每个会话还可以通过工具的升权流程按调用使用不同模式。模式只约束文件影响——网络仍不受限制，进程可见性因后端而异。需要非隔离执行，或平台没有可用沙箱后端时，请改为挂载 `dsh-bash-local`。
+配置的策略决定默认模式与工作区根目录。工具可以通过审批流程为一条命令申请更宽的权限。OpenHarmony 上默认的本地沙箱没有可用的 runner，`read-only` 和 `workspace-write` 都会在启动前拒绝前台和后台命令。选择 zsh 不会改变策略。
 
 ### 模式与文件影响
 
@@ -61,7 +61,7 @@ kind: "package-reference"
 
 ### 失败与恢复
 
-如果没有 runner 能强制执行受限模式，前台调用以 `SANDBOX_UNAVAILABLE` 失败，后台进程则记录 runner 失败事实——绝不会静默无隔离运行。只有当 provider rejection 的 `ENOENT`/`EACCES` 路径或 syscall 独立指向 `argv[0]` 时，才把它归因于 confinement runner；其他 rejection 保持本地执行器不声明阶段的 provider-failure 语义。
+如果提供方无法准备隔离，`execute` 会在发布句柄前拒绝执行。如果已选定的 runner 启动失败，前台结果以 `SANDBOX_UNAVAILABLE` 拒绝，后台进程则记录 `runnerFailed`。只有当提供方拒绝时的 `ENOENT`/`EACCES` 路径或 syscall 独立指向 `argv[0]` 时，才会归因于 runner；其他拒绝保持本地执行器不声明失败阶段的语义。
 
 -----
 
@@ -75,7 +75,7 @@ kind: "package-reference"
 
 ### 设计概念
 
-本执行器是 `ctx.shell` seam 的沙箱 Service Provider：它继承 `dsh-bash-local` 的进程机制，通过 `ctx.sandbox.confine()` 等待每条命令的精确 `['bash', '-c', command]` argv 完成限制准备，再直接 spawn 返回的 argv。前台准备使用本地执行器与命令共享的 deadline；在 spawn 前超时不会声明 enforcement 事实。后台准备只跟随调用方信号。两条路径都在 spawn 前重新检查取消状态。由哪种平台 runner 限制命令、以及是否有 runner 可用，属于提供方职责；本包只负责 bash 侧：所选模式、强制执行完整度，以及结果上的拒绝分类。
+执行器将 `dsh-bash-local` 的原始参数列表传给 `ctx.sandbox.confine()`，直接用返回的参数列表启动进程。提供方负责选择 runner。前台准备与命令共享截止时间，在启动前超时不会声明已实施隔离。后台准备只跟随调用方信号。两条路径都在启动前重新检查取消状态。
 
 ### 源码地图
 
@@ -87,7 +87,7 @@ kind: "package-reference"
 
 ### 主要流程
 
-对受限模式，`resolve()` 标记每次调用的策略（会话的模式覆盖值，或部署回退）；`execute` 把 bash argv 经提供方包装，再把受限 argv 交给继承的 subprocess 路径。结算时执行器对结果分类：runner 失败优先于拒绝（命令从未运行），stderr 携带后端拒绝方言的失败运行报告 `denied: true`，每次受限运行都携带模式与强制执行事实。`danger-full-access` 完全绕过提供方，并标记 `denied: false`。
+`resolve()` 记录本次调用的策略（会话的模式覆盖值或部署默认值）。结算时 runner 失败优先于拒绝，因为命令从未运行。失败命令的 stderr 匹配后端拒绝特征时，报告 `denied: true`。每次受限运行都报告模式与强制执行情况。只有 `danger-full-access` 会直接运行并报告 `denied: false`。
 
 ### 不变式
 

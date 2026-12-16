@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write ohos/app/README.md
+/dsh-harmonyos-app-connection-manager:
+  en: 282ca77bc9c42f55
+  zh: be3ac17d2a873e03
+/dsh-harmonyos-app-connection-manager/open-in-deveco:
+  en: 2380797c0cb874d1
+  zh: eb8928431b5060df
+/dsh-harmonyos-app-connection-manager/add-and-edit-connections:
+  en: 08ab5eb2553ecd64
+  zh: deca07d2d0df2f0a
+/dsh-harmonyos-app-connection-manager/add-and-edit-connections/local-mode:
+  en: 418b6e5f457d0fbc
+  zh: b6d575572e07aff9
+/dsh-harmonyos-app-connection-manager/add-and-edit-connections/remote-mode:
+  en: 6d810a48f82c5b5a
+  zh: 8637fbbe62157147
+/dsh-harmonyos-app-connection-manager/multiple-windows:
+  en: 00a4c3cb03e6ea89
+  zh: 884eee7c4a50be9c
+/dsh-harmonyos-app-connection-manager/webview-and-appearance:
+  en: 922031446a2de8ae
+  zh: bb00ba36da476083
+/dsh-harmonyos-app-connection-manager/local-file-actions:
+  en: 07b39ecbb90b9ea3
+  zh: 7488017f8b1cc4b5
+/dsh-harmonyos-app-connection-manager/file-previews-and-downloads:
+  en: 43a66d45e1f126e9
+  zh: 640701deb809f021
+/dsh-harmonyos-app-connection-manager/diagnostic-logs:
+  en: 59ec0f3af86c85fe
+  zh: 45cc4750b8c0728c
+/dsh-harmonyos-app-connection-manager/local-verification-and-export:
+  en: 1e040114b03bfce7
+  zh: e619d93c26fb40f4

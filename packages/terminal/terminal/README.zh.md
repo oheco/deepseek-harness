@@ -41,6 +41,8 @@ kind: "package-reference"
 - name: '@deepseek-ai/dsh-tool-terminal'
 ```
 
+`ctx.terminals.shellDialect(type)` 返回已注册后端为新会话声明的 shell 方言。类型未注册或后端未声明方言时，返回 `undefined`。
+
 后端提供一个稳定类型——随附的 shell 后端提供 `shell`——工具按该类型打开会话。shell 后端还额外要求沙箱、沙箱策略与子进程提供方；完整组合见其 [README](../terminal-bash/README.zh.md)。
 
 ### 会话能做什么

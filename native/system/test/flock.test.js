@@ -2,19 +2,23 @@
 import assert from 'node:assert/strict';
 import { fork, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync,
+  readlinkSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
-import { tryLockExclusive } from '../packages/entry/lib/flock.js';
+import { renameNoReplace, tryLockExclusive } from '../packages/entry/lib/flock.js';
 import { loadFlockBinding } from './fixtures/flock-binding.js';
 
-const posix = process.platform === 'linux' || process.platform === 'darwin';
+const openHarmony = `${process.platform}-${process.arch}` === 'openharmony-arm64';
+const posix = process.platform === 'linux' || process.platform === 'darwin' || openHarmony;
 const timeout = 120_000;
-const nativeOnly = { timeout, skip: posix ? false : 'The flock addon requires Linux or macOS' };
+const nativeOnly = { timeout, skip: posix ? false : 'No flock addon for this host' };
 
 function resources(t) {
   const disposers = [];
@@ -420,4 +424,57 @@ test('an inherited fd shares the lock after parent close until the child closes 
   assert.equal(child.child.signalCode, null);
   assert.deepEqual(await child.exchange('quit'), { type: 'bye' });
   cleanExit(await child.waitForExit());
+});
+
+const harmonyOnly = { timeout, skip: openHarmony ? false : 'Requires the HarmonyOS ARM64 binding' };
+const exists = { code: 'EEXIST', errno: constants.errno.EEXIST, syscall: 'renameat2' };
+
+test('a missing HarmonyOS addon cannot resolve to a JavaScript substitute', harmonyOnly, async (t) => {
+  const { file } = resources(t);
+  const entry = join(file, 'lib', 'flock.mjs');
+  const bin = join(file, 'bin', 'openharmony-arm64');
+  mkdirSync(join(file, 'lib'), { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  copyFileSync(new URL('../packages/entry/lib/flock.js', import.meta.url), entry);
+  const isolated = await import(pathToFileURL(entry).href);
+  await assert.rejects(isolated.tryLockExclusive(-1), { code: 'MODULE_NOT_FOUND' });
+  writeFileSync(join(bin, 'system.node.js'), 'throw new Error("unexpected substitute");', { flag: 'wx' });
+  await assert.rejects(isolated.tryLockExclusive(-1), /Expected the native addon/);
+  await assert.rejects(isolated.renameNoReplace('', ''), /Expected the native addon/);
+});
+
+test('concurrent no-replace renames publish one file and preserve every losing source', harmonyOnly, async (t) => {
+  const { file } = resources(t);
+  const target = `${file}-\u76ee\u6807`;
+  const sources = Array.from({ length: 8 }, (_, i) => `${file}-\u6e90-${i}`);
+  for (const source of sources) writeFileSync(source, source, { flag: 'wx', mode: 0o600 });
+  const results = await Promise.allSettled(sources.map((source) => renameNoReplace(source, target)));
+  assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+  for (const [i, result] of results.entries()) {
+    if (result.status === 'fulfilled') {
+      assert.equal(result.value, undefined);
+      assert.equal(readFileSync(target, 'utf8'), sources[i]);
+      assert.throws(() => readFileSync(sources[i]), { code: 'ENOENT' });
+    } else {
+      assert.equal(result.reason.code, exists.code);
+      assert.equal(result.reason.errno, exists.errno);
+      assert.equal(result.reason.syscall, exists.syscall);
+      assert.equal(readFileSync(sources[i], 'utf8'), sources[i]);
+    }
+  }
+});
+
+test('no-replace rejects NULs and leaves dangling symlinks intact', harmonyOnly, async (t) => {
+  const { file } = resources(t);
+  const target = `${file}-target`;
+  writeFileSync(file, 'original', { flag: 'wx', mode: 0o600 });
+  await assert.rejects(renameNoReplace(`${file}\0suffix`, target), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(renameNoReplace(file, `${target}\0suffix`), { code: 'ERR_INVALID_ARG_VALUE' });
+  symlinkSync('absent', target);
+  await assert.rejects(renameNoReplace(file, target), exists);
+  assert.equal(readlinkSync(target), 'absent');
+  assert.equal(readFileSync(file, 'utf8'), 'original');
+  await assert.rejects(renameNoReplace(`${file}-missing`, `${file}-other`), {
+    code: 'ENOENT', errno: constants.errno.ENOENT, syscall: 'renameat2',
+  });
 });

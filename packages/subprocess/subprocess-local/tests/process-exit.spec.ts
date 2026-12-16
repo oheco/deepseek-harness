@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,9 +22,16 @@ const testTimeoutMs = scenarioTimeoutMs + 15_000
 function processExists(pid: number): boolean {
   try {
     process.kill(pid, 0)
+    // OpenHarmony can retain orphaned zombies long after their host exits.
+    if (String(process.platform) === 'openharmony') {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+      if (stat[stat.lastIndexOf(')') + 2] === 'Z') return false
+    }
     return true
   } catch (error: unknown) {
     if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false
+    // Exit can race the stat read. Require a fresh absence or zombie observation.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
     throw error
   }
 }

@@ -75,6 +75,8 @@ function loadNodePty(): typeof NodePty {
  * JavaScript-observable host exit also performs synchronous final termination.
  */
 export class LocalSubprocessRuntime extends SubprocessRuntime {
+  /** Local commands share the running Node process's platform. */
+  override readonly executionPlatform: string = process.platform
   /** Live handles retained for normal disposal and synchronous host-exit finalization. */
   private live = new Set<LocalSubprocessHandle>()
   /** Live terminals retained through normal quiescence or host-exit finalization. */
@@ -293,8 +295,10 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
   // oxlint-disable-next-line typescript/require-await -- Keep the provider promise rejection semantics for cancelled inspection.
   async terminalEnvironment(signal?: AbortSignal): Promise<SubprocessTerminalEnvironment> {
     signal?.throwIfAborted()
-    const platform = process.platform === 'win32' ? 'windows' : 'posix'
-    const defaultShell = platform === 'windows' ? process.env.ComSpec || undefined : process.env.SHELL || userInfo().shell || undefined
+    const host: string = process.platform
+    const platform = host === 'win32' ? 'windows' : 'posix'
+    let defaultShell = platform === 'windows' ? process.env.ComSpec || undefined : process.env.SHELL || userInfo().shell || undefined
+    if (defaultShell === undefined && host === 'openharmony') defaultShell = '/usr/bin/zsh'
     return { platform, ...defaultShell === undefined ? {} : { defaultShell } }
   }
 

@@ -27,6 +27,11 @@ import { CONTROLLED_PROMPT, TerminalSanitizer } from './sanitize.ts'
 
 const requireHeadless = createLazyRequire<typeof import('@xterm/headless')>('@xterm/headless', import.meta.url)
 
+// Zsh does not run PROMPT_COMMAND. Suppress its prompt padding and carriage return
+// so the printable tail immediately follows the marker, even after a PS1 change.
+const ZSH_PROMPT_SETUP = `unsetopt PROMPT_SP PROMPT_CR BANG_HIST; `
+  + `precmd() { builtin printf '\\033]133;D;%s\\007' "$?"; PS1='${CONTROLLED_PROMPT}'; }`
+
 function utf8Tail(text: string, maxBytes: number): { text: string; truncated: boolean } {
   if (Buffer.byteLength(text) <= maxBytes) return { text, truncated: false }
   const chars = Array.from(text)
@@ -305,18 +310,22 @@ export class LocalPtySession implements TerminalBackendSession {
   }
 
   /**
-   * Capture startup output through the same readiness contract as later sends.
+   * Capture bounded startup output. Zsh must emit its marked prompt before publication.
    * @param signal - optional cancellation while the shell reaches its first prompt.
    * @returns Resolves after startup readiness; rejects on exit or readiness timeout.
    */
   async initialize(signal?: AbortSignal): Promise<void> {
     this.initializing = true
     try {
-      const operation = this.startSend({ text: '', submit: false, ...signal !== undefined ? { signal } : {} })
+      const zsh = this.config.shellDialect === 'zsh'
+      const operation = this.startSend({
+        text: zsh ? ZSH_PROMPT_SETUP : '', submit: zsh, ...signal !== undefined ? { signal } : {},
+      })
       const result = await operation.done
       if (result.waitReason === 'session_exit') throw new TerminalError('PTY shell exited during startup', 'STARTUP_EXITED')
       if (result.waitReason === 'timeout') throw new TerminalError('PTY shell did not reach readiness before startup timeout', 'STARTUP_TIMEOUT')
-      this.motd = result.viewport
+      // Exclude the echoed zsh setup, preserving the read cap even for a partial prompt.
+      this.motd = zsh ? result.viewport.slice(-CONTROLLED_PROMPT.length) : result.viewport
     } catch (error: unknown) {
       signal?.throwIfAborted()
       throw error
@@ -576,6 +585,8 @@ export class LocalPtySession implements TerminalBackendSession {
         this.settleActive('stdin_read')
         return
       }
+      // Initial stdin waits and echoed setup text do not prove that precmd was installed.
+      if (this.initializing && this.config.shellDialect === 'zsh') return
       const elapsed = Date.now() - operation.startedAt
       const startupHasOutput = !this.initializing || !this.scrollback.isEmpty
       const acceptsStdinWait = startupHasOutput && foreground !== undefined

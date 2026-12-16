@@ -30,6 +30,8 @@ kind: "package-library"
 
 Linux x64/arm64 包包含静态 Landlock 可执行文件，以及分别用于 glibc/musl 的 `system.node` 文件。macOS x64/arm64 包仅包含 `system.node`。Landlock 还需要支持强制执行的 Linux 内核；Windows 使用 Harness 既有锁实现。[支持矩阵](docs/support-matrix.md) 指定构建者与验证负责人。
 
+鸿蒙 ARM64 本机构建提供 flock 和原子无覆盖重命名，不提供 Landlock 启动器。构建使用当前 Node 安装中的 OHOS 编译签名脚本。打包时须将已签名的 addon 放入[入口包](packages/entry/README.zh.md)；npm 平台包不包含该文件。
+
 ## Development
 
 在本目录运行 `pnpm build:ts` 构建入口、`pnpm build:native` 构建当前宿主声明的原生产物、`pnpm build:test-oracle` 构建独立的 flock 系统调用 fixture（测试前置数据）。随后用 `pnpm test` 验证入口、锁、打包及可用的内核行为。Linux 完整构建需要 musl-gcc；macOS 使用 cc。根目录 `pnpm run build:native-system` 只构建源码测试所需的当前宿主 addon。

@@ -17,7 +17,7 @@ import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepsee
 // TODO: Replace the file-search advice; arbitrary command output need not come from a searchable file.
 const TRUNCATED_MESSAGE = '<response clipped><NOTE>To save on context only part of this file has been shown to you. You should retry this tool after you have searched inside the file with `grep -n` in order to find the line numbers of what you are looking for.</NOTE>'
 const LOST_PREFIX_MESSAGE = '<response clipped><NOTE>The beginning of this command output was dropped by the terminal scrollback limit. The following text is the earliest retained output.</NOTE>\n'
-const SHELL_RESET_MESSAGE = 'The persistent bash shell was reset; the next bash call starts from the workspace with a fresh current directory and environment.'
+const SHELL_RESET_MESSAGE = 'The persistent {{shell}} shell was reset; the next bash call starts from the workspace with a fresh current directory and environment.'
 // Status trailer for a command that never reported an exit code; settled
 // commands append `[Command finished with exit code N]` instead (see renderCaptured).
 const TIMEOUT_STATUS_MARKER = '[Command timed out or OOM]'
@@ -27,10 +27,11 @@ const TIMEOUT_CODE = 'PERSISTENT_BASH_TIMEOUT'
 const SCROLLBACK_PAGE_LINES = 1_000
 const POLL_INTERVAL_MS = 25
 
-const DEFAULT_DESCRIPTION = 'Run commands in a persistent bash shell. State, including the current directory and exported environment variables, persists across calls for this agent.'
+const DEFAULT_DESCRIPTION = 'Run commands in a persistent {{shell}} shell. State, including the current directory and exported environment variables, persists across calls for this agent.'
 
 interface ResolvedConfig {
   backendType: string
+  dialect: 'bash' | 'zsh'
   timeoutMs: number
   maxOutputChars: number
   description: string
@@ -76,6 +77,7 @@ function quoteForBash(value: string): string {
   return `$'${value
     .replaceAll('\\', '\\\\')
     .replaceAll("'", "\\'")
+    .replaceAll('\x1b', '\\033')
     .replaceAll('\r', '\\r')
     .replaceAll('\n', '\\n')}'`
 }
@@ -218,7 +220,7 @@ async function respondToSessionExit(
       status.exitCode,
       status.signal,
     ),
-    SHELL_RESET_MESSAGE,
+    SHELL_RESET_MESSAGE.replace('{{shell}}', config.dialect),
   ].filter(part => part.length > 0).join('\n')
 }
 
@@ -268,12 +270,10 @@ function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShell
             live.delete(owner)
           }, 'tool-bash-persistent owner cache cleanup')
         }
-        // Suppress input echo and history expansion, which would otherwise
-        // rewrite `!` sequences or discard the whole wrapper line before bash
-        // parses it. The prompt stays the backend's own, so the backend's
-        // prompt-based readiness detection keeps working.
+        // Zsh uses BANG_HIST rather than Bash's set +H. Its line editor echoes
+        // the wrapper before the start marker and needs no external stty.
         const setup = ctx.terminals.startSend(owner, spawned.sessionId, {
-          text: 'stty -echo; set +H',
+          text: config.dialect === 'zsh' ? 'unsetopt BANG_HIST' : 'stty -echo; set +H',
           submit: true,
           signal: combinedSignal,
         })
@@ -316,7 +316,10 @@ async function executeCommand(
     throw error
   }
   const marker = markers()
-  const wrapped = wrapCommand(command, marker)
+  const line = wrapCommand(command, marker)
+  // Paste the complete line so ZLE neither redraws each character nor treats tabs as completion.
+  // quoteForBash escapes ESC, including any embedded paste terminator.
+  const wrapped = config.dialect === 'zsh' ? `\x1b[200~${line}\x1b[201~` : line
   let first = true
   let fallback = ''
   let fallbackTruncated = false
@@ -361,7 +364,7 @@ async function executeCommand(
         // TODO: Report a timeout only; this signal does not establish an OOM.
         `Your command timed out after ${Math.round(timedOut.timeoutMs / 1000)} seconds or experienced an OOM error. Below is partial output:`,
         appendStatusMarker(partial, TIMEOUT_STATUS_MARKER),
-        SHELL_RESET_MESSAGE,
+        SHELL_RESET_MESSAGE.replace('{{shell}}', config.dialect),
       ].join('\n')
     }
     if (commandDeadline.signal.aborted) {
@@ -416,12 +419,12 @@ function registerPersistentBash(ctx: Context, config: ResolvedConfig): void {
 
   ctx.tools.register(defineTool({
     name: 'bash',
-    description: config.description,
+    description: config.description.replaceAll('{{shell}}', config.dialect),
     parameters: {
       command: {
         type: 'string',
         required: true,
-        description: 'The bash command to run. Relative path is preferred in the command.',
+        description: `The ${config.dialect} command to run. Relative path is preferred in the command.`,
       },
     },
     output: {
@@ -452,7 +455,7 @@ export interface Config {
   timeoutMs?: number
   /** Maximum returned command-output characters before clipping (default 16000). */
   maxOutputChars?: number
-  /** Model-facing tool description; deployments may describe their environment. */
+  /** Model-facing tool description; `{{shell}}` expands to the backend's bash or zsh dialect. */
   description?: string
 }
 
@@ -466,7 +469,7 @@ export const Config: z<Config> = z.object({
 
 /** Register one owner-scoped persistent `bash` tool. */
 export function apply(ctx: Context, config: Config): void {
-  const resolved: ResolvedConfig = {
+  const resolved = {
     backendType: config.backendType ?? 'shell',
     timeoutMs: config.timeoutMs ?? 300_000,
     maxOutputChars: config.maxOutputChars ?? 16_000,
@@ -484,5 +487,6 @@ export function apply(ctx: Context, config: Config): void {
   if (resolved.description.trim().length === 0) {
     throw new Error('tool-bash-persistent: description must be non-empty')
   }
-  registerPersistentBash(ctx, resolved)
+  const dialect = ctx.terminals.shellDialect(resolved.backendType) === 'zsh' ? 'zsh' : 'bash'
+  registerPersistentBash(ctx, { ...resolved, dialect })
 }

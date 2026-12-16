@@ -7,6 +7,7 @@ import {
 } from '@deepseek-ai/dsh-host-open-in-app/shared'
 
 import { APP_LABEL_KEY } from './applications.ts'
+import type { LocalFiles } from './local-files.ts'
 import type { OpenInAppOutcome } from './outcome.ts'
 
 /** Shared launch status for controls targeting the captured workspace path. */
@@ -47,8 +48,12 @@ export class OpenInAppController {
 
   /**
    * @param fetcher - HTTP carrier for the apps read and the launch POST.
+   * @param local - excludes Host applications once the App provides a bridge; omitted on Host-only clients.
    */
-  constructor(private readonly fetcher: Fetch = (input, init) => fetch(input, init)) {}
+  constructor(
+    private readonly fetcher: Fetch = (input, init) => fetch(input, init),
+    private readonly local?: LocalFiles,
+  ) {}
 
   /**
    * Read availability once per controller life; concurrent calls share the read.
@@ -78,6 +83,7 @@ export class OpenInAppController {
    * cannot be reached. Host and transport failures resolve without rejecting.
    */
   async launch(appId: string, path: string): Promise<OpenInAppOutcome> {
+    if (this.local?.provided) return { kind: 'failed', failure: 'openError' }
     if (this.operation.getSnapshot().phase === 'busy') return { kind: 'skipped' }
     this.operation.set({ phase: 'busy', path })
     const body: OpenInAppOpenPayload = { app: appId, path }
@@ -101,11 +107,12 @@ export class OpenInAppController {
     let apps: readonly string[] = []
     let payload: OpenInAppAppsPayload | undefined
     try {
-      payload = await this.readAppsPayload()
+      if (!this.local?.provided) payload = await this.readAppsPayload()
     } catch (_appsUnavailable) {
       // An unreachable Host or an unreadable reply supplies no directory openers in menus or controls.
     }
-    if (Array.isArray(payload?.apps)) apps = payload.apps.filter(id => typeof id === 'string')
+    if (!this.local?.provided && Array.isArray(payload?.apps)) apps = payload.apps.filter(id => typeof id === 'string')
+    if (apps.length > 0) this.local?.subscribe(() => { this.apps.set([]) })
     this.apps.set(apps)
   }
 

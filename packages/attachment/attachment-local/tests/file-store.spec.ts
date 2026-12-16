@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, readlink, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -10,8 +10,9 @@ import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import {
   fileLeafName, readFileStreamVerbatim, saveFileStreamVerbatim, saveFileVerbatim, storedFilePath,
 } from '../src/file-store.ts'
-import { publishImmutableAlias } from '../src/store.ts'
+import { publishImmutableAlias, publishImmutableObject, publishImmutableObjectStream } from '../src/store.ts'
 
+const openHarmony = String(process.platform) === 'openharmony'
 const roots: string[] = []
 
 async function makeRoot(): Promise<string> {
@@ -113,10 +114,64 @@ describe('saveFileVerbatim', () => {
     expect(again).toEqual(first)
     const renamed = await saveFileVerbatim(root, { data, name: 'b.txt' })
     expect(renamed.attachmentId).toBe(first.attachmentId)
-    expect((await stat(storedFilePath(root, first))).ino)
-      .toBe((await stat(storedFilePath(root, renamed))).ino)
+    const firstPath = storedFilePath(root, first), secondPath = storedFilePath(root, renamed)
+    if (openHarmony) {
+      const canonical = join(root, 'file-objects', sha256(data).slice(0, 2), sha256(data))
+      expect((await stat(firstPath)).ino).not.toBe((await stat(secondPath)).ino)
+      for (const path of [canonical, firstPath, secondPath]) {
+        expect(await readFile(path)).toEqual(Buffer.from(data))
+        expect((await stat(path)).mode & 0o777).toBe(0o400)
+      }
+    } else {
+      expect((await stat(firstPath)).ino).toBe((await stat(secondPath)).ino)
+    }
     const digestDir = join(root, 'files', sha256(data).slice(0, 2), sha256(data))
     expect((await readdir(digestDir)).sort()).toEqual(['a.txt', 'b.txt'])
+  })
+
+  it('keeps partial bytes private and verifies the winner of a conflicting streamed publication', async () => {
+    const root = await makeRoot()
+    const target = join(root, 'objects', '01', 'collision')
+    const winner = Buffer.from('complete competitor')
+    async function* chunks() {
+      yield Buffer.from('part one')
+      await expect(stat(target)).rejects.toMatchObject({ code: 'ENOENT' })
+      await publishImmutableObject(root, target, winner, sha256(winner))
+      yield Buffer.from('part two')
+    }
+    await expect(publishImmutableObjectStream(root, chunks(), () => target))
+      .rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+    expect(await readFile(target)).toEqual(winner)
+    expect(await readdir(join(root, 'tmp'))).toEqual([])
+  })
+
+  it.runIf(openHarmony)('never follows or changes a competing attachment symlink', async () => {
+    const root = await makeRoot()
+    const data = Buffer.from('immutable')
+    const ref = await saveFileVerbatim(root, { data, name: 'alias.bin' })
+    const target = storedFilePath(root, ref)
+    const other = join(root, 'other')
+    await writeFile(other, data, { mode: 0o600 })
+    await unlink(target)
+    await symlink(other, target)
+    await expect(saveFileVerbatim(root, { data, name: 'alias.bin' }))
+      .rejects.toMatchObject({ code: 'ATTACHMENT_WRITE_FAILED', cause: { code: 'ELOOP' } })
+    expect(await readlink(target)).toBe(other)
+    expect((await stat(other)).mode & 0o777).toBe(0o600)
+    expect(await readFile(other)).toEqual(data)
+    expect(await readdir(join(root, 'tmp'))).toEqual([])
+  })
+
+  it.runIf(openHarmony)('refuses to publish a copy of a changed canonical object', async () => {
+    const root = await makeRoot()
+    const source = join(root, 'source'), target = join(root, 'files', 'new.bin')
+    await mkdir(root, { recursive: true })
+    await writeFile(source, 'changed', { mode: 0o400 })
+    await expect(publishImmutableAlias(root, source, target, sha256(Buffer.from('original'))))
+      .rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+    await expect(stat(target)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(source, 'utf8')).toBe('changed')
+    expect(await readdir(join(root, 'tmp'))).toEqual([])
   })
 
   it('refuses a stored object whose bytes no longer match the digest', async () => {

@@ -1,8 +1,8 @@
-/** Content-addressed, owner-private local attachment storage. */
+/** Content-addressed local attachment storage. */
 
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
-import { chmod, link, mkdir, open, readFile, unlink } from 'node:fs/promises'
+import { chmod, link, lstat, mkdir, open, readFile, realpath, statfs, unlink } from 'node:fs/promises'
 import { dirname, join, parse, resolve } from 'node:path'
 import { AttachmentError } from '@deepseek-ai/dsh-attachment'
 import type { AttachmentId } from '@deepseek-ai/dsh-attachment/types'
@@ -19,7 +19,17 @@ import { detectImage, probeImage } from './image.ts'
 import type { DetectedImage } from './image.ts'
 
 const ID_PATTERN = /^sha256:([a-f0-9]{64})$/
+const openHarmony = String(process.platform) === 'openharmony'
+const APP_BASE = '/data/storage/el2/base'
+const USER_BASE = '/storage/Users/currentUser'
 const durableHomes = new Set<string>()
+
+/** Only an explicitly selected user home may use HMDFS's fixed modes. */
+function sharedHomePath(path: string): boolean {
+  const home = process.env.DSH_HOME
+  return openHarmony && home !== undefined && home.startsWith(`${USER_BASE}/`) &&
+    (path === home || path.startsWith(`${home}/`))
+}
 
 function digest(data: Uint8Array): string {
   return createHash('sha256').update(data).digest('hex')
@@ -156,7 +166,13 @@ async function ensureDurableDirectory(path: string, boundary: string): Promise<v
   const target = resolve(path)
   const stop = resolve(boundary)
   await mkdir(target, { recursive: true, mode: 0o700 })
-  await chmod(target, 0o700)
+  if (sharedHomePath(target)) {
+    if (await realpath(target) !== target || (await statfs(target)).type !== 0x20200302) {
+      throw new AttachmentError('Unexpected shared attachment directory.', 'ATTACHMENT_WRITE_FAILED')
+    }
+  } else {
+    await chmod(target, 0o700)
+  }
   let level = target
   while (level !== stop) {
     const parent = dirname(level)
@@ -169,13 +185,15 @@ async function ensureDurableDirectory(path: string, boundary: string): Promise<v
 
 /**
  * Establish this process's proof that one DSH_HOME entry and every ancestor
- * below the filesystem root are durable. Mere existence is insufficient: a
- * concurrent process may have created the directory but not synced its parent.
+ * below the filesystem root are durable. OpenHarmony denies directory handles
+ * above the app storage and current user's system-provided roots.
  */
 async function ensureDurableHome(path: string): Promise<string> {
   const home = resolve(path)
   if (!durableHomes.has(home)) {
-    await ensureDurableDirectory(home, parse(home).root)
+    const root = sharedHomePath(home) ? USER_BASE
+      : openHarmony && home.startsWith(`${APP_BASE}/`) ? APP_BASE : parse(home).root
+    await ensureDurableDirectory(home, root)
     durableHomes.add(home)
   }
   return home
@@ -202,7 +220,7 @@ export async function commitPreparedImageFile(
 
 /**
  * Publish one immutable content-addressed object below a versioned attachment
- * root: staged write, fsync, hard-link into place, digest-verified EEXIST
+ * root: staged write, fsync, exclusive publication, digest-verified EEXIST
  * deduplication, read-only mode, and durable directory entries from the
  * target's parent up to (excluding) `root`.
  * @param root - absolute `DSH_HOME/attachments/v1` root.
@@ -252,17 +270,15 @@ export async function publishImmutableObjectStream(
   try {
     target = targetFor(staged.sha256, staged.bytes)
   } catch (error) {
-    /* v8 ignore start -- The local target callback constructs a validated reference from this function's digest. */
     await removeTemporary(staged.path)
     throw error
-    /* v8 ignore stop */
   }
   await publishStagedObject(root, target, staged)
   return { sha256: staged.sha256, bytes: staged.bytes }
 }
 
 /**
- * Publish another durable hard-link name for an existing immutable object.
+ * Publish a durable alias without consuming or modifying the canonical object.
  * @param root - absolute versioned attachment root.
  * @param source - existing content-addressed object below `root`.
  * @param target - new alias below `root`.
@@ -274,6 +290,14 @@ export async function publishImmutableAlias(
   target: string,
   sha256: string,
 ): Promise<void> {
+  if (openHarmony) {
+    // Only the verified copy is disposable: other names still depend on the canonical file.
+    await publishImmutableObjectStream(root, readCheckedObject(source), (digest) => {
+      if (digest !== sha256) throw new AttachmentError('Stored attachment failed integrity verification.', 'ATTACHMENT_CORRUPT')
+      return target
+    })
+    return
+  }
   const parent = dirname(target)
   try {
     const boundary = await ensureDurableHome(dirname(dirname(resolve(root))))
@@ -311,7 +335,7 @@ async function stageImmutableObject(
   signal?: AbortSignal,
 ): Promise<StagedImmutableObject> {
   const staging = join(root, 'tmp')
-  // Establish DSH_HOME itself against the filesystem root once per process.
+  // Establish DSH_HOME itself against the durable root once per process.
   // Every process performs that proof independently, so observing a directory
   // another process created can never be mistaken for durable publication.
   const boundary = await ensureDurableHome(dirname(dirname(resolve(root))))
@@ -329,18 +353,21 @@ async function stageImmutableObject(
       bytes += chunk.byteLength
     }
     signal?.throwIfAborted()
+    if (openHarmony && !sharedHomePath(temporary)) await handle.chmod(0o400)
     await handle.sync()
     signal?.throwIfAborted()
     await handle.close()
     handle = undefined
     return { path: temporary, boundary, sha256: hash.digest('hex'), bytes }
   } catch (error) {
-    /* v8 ignore next -- A descriptor remains open only when write, sync, or close fails. */
-    if (handle !== undefined) await handle.close().catch(
-      /* v8 ignore next -- Close failure is superseded by the storage operation that entered cleanup. */
-      () => {},
-    )
-    await removeTemporary(temporary)
+    // An exclusive open that lost a name collision owns nothing to remove.
+    if (handle !== undefined) {
+      await handle.close().catch(
+        /* v8 ignore next -- Close failure is superseded by the storage operation that entered cleanup. */
+        () => {},
+      )
+      await removeTemporary(temporary)
+    }
     if (error instanceof AttachmentError || signal?.aborted === true) throw error
     throw new AttachmentError('Unable to persist attachment.', 'ATTACHMENT_WRITE_FAILED', { cause: error })
   }
@@ -352,12 +379,19 @@ async function publishStagedObject(
   staged: StagedImmutableObject,
 ): Promise<void> {
   const parent = dirname(target)
+  let moved = false
   try {
     await ensureDurableDirectory(parent, staged.boundary)
     try {
-      await link(staged.path, target)
+      if (openHarmony) {
+        const { renameNoReplace } = await import('@deepseek-ai/node-addon-system/flock')
+        await renameNoReplace(staged.path, target)
+        moved = true
+      } else {
+        await link(staged.path, target)
+      }
     } catch (error) {
-      /* v8 ignore next -- Private same-filesystem directories make EEXIST the only recoverable link race. */
+      /* v8 ignore next -- Only a competing publication can be recovered by verifying the winner. */
       if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
       if (await digestFile(target) !== staged.sha256) {
         throw new AttachmentError('Stored attachment failed integrity verification.', 'ATTACHMENT_CORRUPT')
@@ -365,13 +399,11 @@ async function publishStagedObject(
     }
     // Windows shares the read-only attribute across hard links and refuses to
     // unlink either name once it is set, so discard the staging name first.
-    await unlink(staged.path)
-    // The target remains the sole link for a new object; this also restores
-    // read-only mode when the deduplication path observes an existing object.
-    await chmod(target, 0o400)
+    if (!moved) await unlink(staged.path)
+    if (!openHarmony) await chmod(target, 0o400)
     // Persist the target entry and close every concurrent parent-creation
     // window before the reference can reach a session checkpoint. The dedup
-    // path repeats these syncs because it may observe another writer's link
+    // path repeats these syncs because it may observe another writer's file
     // before that writer reaches its own durability boundary.
     const stop = resolve(root)
     for (let level = parent; level !== stop; level = dirname(level)) {
@@ -380,15 +412,37 @@ async function publishStagedObject(
       if (dirname(level) === level) break
     }
   } catch (error) {
-    await removeTemporary(staged.path)
+    if (!moved) await removeTemporary(staged.path)
     if (error instanceof AttachmentError) throw error
     throw new AttachmentError('Unable to persist attachment.', 'ATTACHMENT_WRITE_FAILED', { cause: error })
   }
 }
 
+/** Validate the open object before the caller verifies its digest; never chmod a competing path. */
+async function* readCheckedObject(path: string): AsyncIterable<Buffer> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = await file.stat()
+    if (!info.isFile()) throw new AttachmentError('Unable to persist attachment.', 'ATTACHMENT_WRITE_FAILED')
+    if (sharedHomePath(path)) {
+      const owner = await lstat(USER_BASE)
+      if (info.uid !== owner.uid || info.gid !== owner.gid || info.dev !== owner.dev || info.nlink !== 1 ||
+          (info.mode & 0o7777) !== 0o660 || await realpath(path) !== path || (await statfs(path)).type !== 0x20200302) {
+        throw new AttachmentError('Unexpected shared attachment permissions or link.', 'ATTACHMENT_CORRUPT')
+      }
+    } else if ((info.mode & 0o777) !== 0o400) {
+      throw new AttachmentError('Stored attachment is not a private read-only file.', 'ATTACHMENT_CORRUPT')
+    }
+    yield* file.createReadStream({ autoClose: false }) as AsyncIterable<Buffer>
+  } finally {
+    await file.close()
+  }
+}
+
 async function digestFile(path: string): Promise<string> {
   const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path) as AsyncIterable<Buffer>) hash.update(chunk)
+  const chunks = openHarmony ? readCheckedObject(path) : createReadStream(path) as AsyncIterable<Buffer>
+  for await (const chunk of chunks) hash.update(chunk)
   return hash.digest('hex')
 }
 

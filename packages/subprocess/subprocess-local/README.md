@@ -29,7 +29,7 @@ Mount the provider beside its consumers and start processes exactly as the subpr
 
 ### Mounting the provider
 
-Load the provider in the same composition as its consumers. It has no config fields: every choice arrives on the spawn request, so deployment-varying decisions stay with the caller's configuration. `terminalEnvironment()` reads a nonempty `SHELL` on POSIX, falling back to the account login shell, or a nonempty `ComSpec` on Windows. Empty values are omitted so the consumer can choose its platform fallback.
+Load the provider in the same composition as its consumers. It has no config fields: every choice arrives on the spawn request, so deployment-varying decisions stay with the caller's configuration. `executionPlatform` reports the local Node platform. `terminalEnvironment()` reads a nonempty `SHELL` on POSIX, falling back to the account login shell, or a nonempty `ComSpec` on Windows. If neither POSIX shell is set, OpenHarmony uses `/usr/bin/zsh`. Other hosts omit an empty default so the consumer can choose its fallback.
 
 ```yaml
 - name: '@deepseek-ai/dsh-subprocess-local'
@@ -54,6 +54,8 @@ An ordinary spawn can request the [subprocess control pipe](../subprocess/README
 
 <a id="running-terminal-sessions"></a>
 ### Running terminal sessions
+
+OpenHarmony uses detached process groups for ordinary commands and observes terminal sessions through `/proc`. The provider queries `tcgetpgrp` on the `node-pty` master through `koffi`. A missing descriptor or unverifiable foreground group prevents signalling. The provider cannot prove an input wait, so `inputWaiting` is false. Incomplete process scans do not establish idle activity.
 
 `spawnTerminal` allocates a real PTY and bridges UTF-8 text; you can inspect and signal the current foreground process group and await one `terminate()` operation. On supported Linux hosts, the original terminal argv runs directly inside a user-systemd scope, preserving the node-pty PID, session leader, controlling terminal, foreground `inputWaiting`, and readiness while the scope owns reparented or `setsid` descendants. On fallback hosts, cleanup retains exact identities from the rooted tree and observable session but cannot recover every escaped descendant. An exact Linux input wait requires a foreground thread whose fd 0 identifies the shell's controlling terminal and whose current syscall waits on that fd; if the kernel denies the syscall probe, the higher PTY backend uses its idle inference instead. On Windows, SIGINT is delivered as a Ctrl-C input write, SIGTSTP and SIGHUP are unsupported, and teardown verifies the shell's termination through the process table because an externally killed shell may never fire the PTY exit notification.
 

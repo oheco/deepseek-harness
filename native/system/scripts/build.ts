@@ -24,25 +24,33 @@ interface Binary {
   libc?: string
 }
 
-if (process.platform !== 'linux' && process.platform !== 'darwin') {
-  if (hostAddonOnly) process.exit(0)
-  throw new Error('build: system binaries are built on Linux or macOS; no native target for this host')
-}
 const host = `${process.platform}-${process.arch}`
+const openHarmony = host === 'openharmony-arm64'
+if (process.platform !== 'linux' && process.platform !== 'darwin' && !openHarmony) {
+  if (hostAddonOnly) process.exit(0)
+  throw new Error(`build: no native target for ${host}`)
+}
 const libc = process.platform === 'linux'
   ? ((process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header.glibcVersionRuntime ? 'glibc' : 'musl')
   : undefined
 const headers = resolve(dirname(process.execPath), '../include/node')
 let built = 0
 
+function hostBinaries(dir: string): Binary[] {
+  // The local HarmonyOS distribution bundles the signed addon with the entry, outside the npm release matrix.
+  if (openHarmony) {
+    if (basename(dir) !== 'entry') return []
+    return [{ tool: 'flock', kind: 'node-api', napi: 8, path: `bin/${host}/system.node` }]
+  }
+  const metadata = join(dir, 'prebuilds.json')
+  if (!existsSync(metadata)) return []
+  const spec = JSON.parse(readFileSync(metadata, 'utf8')) as { platform: string; binaries: Binary[] }
+  return spec.platform === host ? spec.binaries : []
+}
+
 for (const name of readdirSync(join(root, 'packages')).sort()) {
   const dir = join(root, 'packages', name)
-  const metadata = join(dir, 'prebuilds.json')
-  if (!existsSync(metadata)) continue
-  const spec = JSON.parse(readFileSync(metadata, 'utf8')) as { platform: string; binaries: Binary[] }
-  if (spec.platform !== host) continue
-
-  for (const binary of spec.binaries) {
+  for (const binary of hostBinaries(dir)) {
     if (hostAddonOnly && (binary.kind !== 'node-api' || (binary.libc !== undefined && binary.libc !== libc))) continue
     const source = sources[binary.tool]
     if (source === undefined) throw new Error(`build: unknown tool ${binary.tool}`)
@@ -60,7 +68,10 @@ for (const name of readdirSync(join(root, 'packages')).sort()) {
       }
       compiler = process.platform === 'linux' && binary.libc === 'musl' ? 'musl-gcc' : 'cc'
       flags = ['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-fPIC', '-fvisibility=hidden', '-DNAPI_VERSION=8', '-I', headers]
-      if (process.platform === 'darwin') {
+      if (openHarmony) {
+        compiler = resolve(dirname(process.execPath), '../lib/node_modules/npm/node_modules/node-gyp/ohos/clang')
+        flags.push('-shared')
+      } else if (process.platform === 'darwin') {
         if (binary.libc !== undefined) throw new Error('build: macOS flock does not select a Linux libc')
         flags.push('-bundle', '-undefined', 'dynamic_lookup', '-mmacosx-version-min=11.0')
       } else {

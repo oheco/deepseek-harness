@@ -35,7 +35,7 @@ kind: "package-reference"
 
 ### 最小配置
 
-默认的 `shell` 后端通过 `dsh-terminal-bash` 启动交互式 bash；部署方可以注册其他 PTY 后端并按名称选择。
+请先通过 `dsh-terminal-bash` 注册 `shell` 后端，再加载此工具，以便工具描述所选方言。OpenHarmony 默认使用 zsh。后端未声明方言时，工具使用 Bash 协议。部署方可按名称选择其他兼容的 PTY 后端。
 
 ```yaml
 - name: '@deepseek-ai/dsh-terminal'
@@ -48,7 +48,7 @@ kind: "package-reference"
 | `backendType` | `shell` | 用于每个 agent shell 的已注册 PTY 后端 |
 | `timeoutMs` | `300,000` | 单条命令的墙钟上限；超时关闭 shell |
 | `maxOutputChars` | `16,000` | 保留的命令输出字符上限；固定诊断信息在其后追加 |
-| `description` | `Run commands in a persistent bash shell. State, including the current directory and exported environment variables, persists across calls for this agent.` | 面向模型的环境约定；部署方可描述自己的环境 |
+| `description` | `Run commands in a persistent {{shell}} shell. State, including the current directory and exported environment variables, persists across calls for this agent.` | 面向模型的描述；注册工具时，`{{shell}}` 展开为 `bash` 或 `zsh` |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-bash-persistent)是每个受支持字段及其 JSDoc 的穷尽式真源。
 
@@ -85,7 +85,7 @@ kind: "package-reference"
 
 ### 命令流程
 
-首条命令通过 `ctx.terminals.spawn` 生成 shell，禁用输入回显和历史展开（`stty -echo; set +H`），并等待就绪。随后每条命令都包装成一行物理文本——printf 起始标记、用 `$'…'` 转义的命令体、printf 结束标记加 `$?`——因此内嵌换行无法把终端提示符泄漏进结果。关闭历史展开后，`!` 序列原样到达 bash，不会被改写，也不会使整行被拒绝。工具以 1,000 行一页轮询 scrollback，直到出现结束标记，提取区间并连同任何状态标记一起渲染。超时会中止截止时间、捕获部分输出并重置 shell。
+首次调用会打开 PTY 并禁用历史展开。Bash 还通过 `stty -echo` 禁用输入回显。zsh 使用括号粘贴，让行编辑器一次接收长命令和制表符，不把它们解释为按键。工具会转义可能提前结束粘贴的内嵌控制字节。每条命令在唯一的起止标记之间以单行执行，结束标记包含 `$?`。工具按每页 1,000 行读取 scrollback，只返回标记之间的输出，排除命令回显。超时会捕获部分输出并重置 shell。
 
 </details>
 
@@ -113,7 +113,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-生成的 [`bash` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-bash-persistent)，包括配置的 `description`。本插件不贡献独立的系统提示词区段；人设与环境指引由部署方负责。
+[`bash` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-bash-persistent) 包含展开后的 `description`，命令参数指明使用 bash 还是 zsh 语法。本插件不贡献独立的系统提示词区段；人设与环境指引由部署方负责。
 
 #### Token 影响
 

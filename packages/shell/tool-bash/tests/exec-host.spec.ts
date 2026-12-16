@@ -5,7 +5,7 @@
  * run as jobs of the real job registry, read and stopped through the real job
  * tools.
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import * as fsPromises from 'node:fs/promises'
 import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import * as path from 'node:path'
@@ -46,6 +46,10 @@ const unconfinedSandbox: ExecHostSandbox = {
   additionalWritableRoots: [],
   canWrite: () => Promise.resolve(true),
 }
+
+// The simulated execution host runs the real remote argv locally, which requires Bash even on OpenHarmony.
+const bashError = String(process.platform) === 'openharmony' ? spawnSync('bash', ['--version']).error : undefined
+const withHostBash = it.skipIf(bashError !== undefined && 'code' in bashError && bashError.code === 'ENOENT')
 
 const maxMessageBytes = 64 * 1024
 /** Bytes of each stream the exec host's `exec` returns: what both streams leave in one result message. */
@@ -273,7 +277,7 @@ afterEach(async () => {
 })
 
 describe.each(['in process', 'through a daemon'] as const)('exec-host bash %s', (registry) => {
-  it('runs with bash in the target directory and reports output and exit status', async () => {
+  withHostBash('runs with bash in the target directory and reports output and exit status', async () => {
     ctx = await setup(registry)
     const result = await callOnExecHost(ctx, { command: 'test -n "$BASH_VERSION" && pwd; echo err >&2; exit 3' }, dir)
     expect(result.isError).toBe(false)
@@ -284,7 +288,7 @@ describe.each(['in process', 'through a daemon'] as const)('exec-host bash %s', 
     })
   })
 
-  it('resolves workdir against the target directory and defaults to the daemon directory', async () => {
+  withHostBash('resolves workdir against the target directory and defaults to the daemon directory', async () => {
     ctx = await setup(registry)
     await fsPromises.mkdir(path.join(dir, 'sub'))
     expect(text(await callOnExecHost(ctx, { command: 'pwd', workdir: 'sub' }, dir))).toBe(`${path.join(dir, 'sub')}\n`)
@@ -302,14 +306,14 @@ describe.each(['in process', 'through a daemon'] as const)('exec-host bash %s', 
     }
   })
 
-  it('keeps the tail of each stream within the output cap at a character boundary', async () => {
+  withHostBash('keeps the tail of each stream within the output cap at a character boundary', async () => {
     ctx = await setup(registry, { maxOutputBytes: 3 })
     const result = await callOnExecHost(ctx, { command: 'printf "abcdéfg"; printf ok >&2' }, dir)
     expect(result.value).toMatchObject({ stdout: { text: 'fg', truncated: true }, stderr: { text: 'ok', truncated: false } })
     expect(text(result)).toBe('fg\n[output truncated; full output: (unavailable)]\n[stderr]\nok')
   })
 
-  it('runs a command whose output outgrows the exec-host message limit to its exit, reporting the stream truncated', async () => {
+  withHostBash('runs a command whose output outgrows the exec-host message limit to its exit, reporting the stream truncated', async () => {
     ctx = await setup(registry)
     const result = await callOnExecHost(ctx, { command: 'head -c 200000 /dev/zero | tr "\\0" a; printf end; echo err >&2; exit 4' }, dir)
     // The stream keeps the last bytes that fit the exec host's message limit; the call's own larger cap keeps all of them.
@@ -319,7 +323,7 @@ describe.each(['in process', 'through a daemon'] as const)('exec-host bash %s', 
     expect(text(result)).toBe(`${kept}\n[output truncated; full output: (unavailable)]\n[stderr]\nerr\n[exit code: 4]`)
   })
 
-  it('reports a stream truncated when the exec host discarded its front, even though the rest fits the result', async () => {
+  withHostBash('reports a stream truncated when the exec host discarded its front, even though the rest fits the result', async () => {
     ctx = await setup(registry)
     // `exec` keeps the last bytes of the é run, the first of them the second byte of a cut é; without that byte the rest
     // fits what a result beside the working directory `/` leaves each stream.
@@ -330,7 +334,7 @@ describe.each(['in process', 'through a daemon'] as const)('exec-host bash %s', 
     expect(text(result)).toBe(`${kept}\n[output truncated; full output: (unavailable)]`)
   })
 
-  it('kills the command at its timeout and reports that its output is unavailable', async () => {
+  withHostBash('kills the command at its timeout and reports that its output is unavailable', async () => {
     ctx = await setup(registry)
     const result = await callOnExecHost(ctx, { command: 'echo partial; sleep 1; touch late', timeoutMs: 200 }, dir)
     expect(result.isError).toBe(false)
@@ -340,7 +344,7 @@ describe.each(['in process', 'through a daemon'] as const)('exec-host bash %s', 
     await expect(stat(path.join(dir, 'late'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it('reports the timed-out directory from the arguments', async () => {
+  withHostBash('reports the timed-out directory from the arguments', async () => {
     ctx = await setup(registry)
     await fsPromises.mkdir(path.join(dir, 'sub'))
     const cwdOf = async (workdir: string | undefined, cwd: string | undefined) =>
@@ -352,12 +356,12 @@ describe.each(['in process', 'through a daemon'] as const)('exec-host bash %s', 
     expect(await cwdOf(undefined, undefined)).toBe('.')
   })
 
-  it('reports a terminating signal', async () => {
+  withHostBash('reports a terminating signal', async () => {
     ctx = await setup(registry)
     expect(text(await callOnExecHost(ctx, { command: 'kill -TERM $$' }, dir))).toBe('(no output)\n[killed by signal: SIGTERM]')
   })
 
-  it('fails as aborted when the call is cancelled', async () => {
+  withHostBash('fails as aborted when the call is cancelled', async () => {
     ctx = await setup(registry)
     const controller = new AbortController()
     const pending = callOnExecHost(ctx, { command: 'sleep 5' }, dir, controller.signal)
@@ -380,7 +384,7 @@ describe('exec-host bash', () => {
     expect(text(result)).toBe('Error: host "build-host" is unavailable: no execution host registry is loaded')
   })
 
-  it('defines its exec-host functions once per registry instance', async () => {
+  withHostBash('defines its exec-host functions once per registry instance', async () => {
     ctx = await setup('none')
     const first = ctx.plugin(InProcessExecHosts, registryConfig)
     await first
@@ -432,14 +436,17 @@ describe('exec-host bash', () => {
     expect(unpaired.error).toMatchObject({ info: { name: 'SandboxEscalationError', code: 'SANDBOX_ESCALATION_INVALID_ARGUMENT' } })
     expect(text(unpaired)).toBe('Error: invalid escalation: justification is only valid together with sandbox_permissions')
     await expect(stat(path.join(dir, 'ran'))).rejects.toMatchObject({ code: 'ENOENT' })
-    // A blank justification is not an escalation request, so the call runs under the standing policy.
+  })
+
+  withHostBash('runs a blank justification under the standing policy', async () => {
+    ctx = await setup('in process', { sandbox: true })
     const blank = await callOnExecHost(ctx, { command: 'echo ok', justification: ' ' }, dir)
     expect(blank.value).toMatchObject({ exitCode: 0, sandbox: { mode: 'read-only', remote: true } })
   })
 })
 
 describe('exec-host background bash', () => {
-  it('returns a job id at once, then the output and exit status once the command exits', async () => {
+  withHostBash('returns a job id at once, then the output and exit status once the command exits', async () => {
     ctx = await setup('through a daemon', { jobs: true })
     const command = 'until [ -e go ]; do sleep 0.02; done; echo value-42; echo warn >&2; exit 7'
     const started = await callOnExecHost(ctx, { command, run_in_background: true }, dir)
@@ -453,7 +460,7 @@ describe('exec-host background bash', () => {
     expect(await settledOutput(ctx, jobId)).toBe('value-42\n[stderr]\nwarn\n[status: completed, exit code: 7]')
   })
 
-  it('stops the process group on the host the job started on, and reports it killed only once it ended', async () => {
+  withHostBash('stops the process group on the host the job started on, and reports it killed only once it ended', async () => {
     ctx = await setup('through a daemon', { jobs: true })
     const other = brandString<ToolHostId>('other-host')
     registerDaemon(ctx, other, 'Other host')
@@ -471,7 +478,7 @@ describe('exec-host background bash', () => {
     expect(exists(child)).toBe(false)
   })
 
-  it('reports an unknown outcome when the connection ends before the exec host confirmed the stop', async () => {
+  withHostBash('reports an unknown outcome when the connection ends before the exec host confirmed the stop', async () => {
     ctx = await setup('through a daemon', { jobs: true })
     // Ignoring SIGTERM holds the stop until the exec host's kill grace ends.
     const jobId = await startOnExecHost(ctx, "trap '' TERM; echo $$ > pids; sleep 30")
@@ -484,7 +491,7 @@ describe('exec-host background bash', () => {
     ))
   })
 
-  it('reports an unknown outcome when the connection ends while the command runs', async () => {
+  withHostBash('reports an unknown outcome when the connection ends while the command runs', async () => {
     ctx = await setup('through a daemon', { jobs: true })
     const jobId = await startOnExecHost(ctx, 'echo $$ > pids; sleep 30')
     await processIds(path.join(dir, 'pids'))
@@ -495,20 +502,20 @@ describe('exec-host background bash', () => {
     ))
   })
 
-  it('settles killed when a signal ends the command there', async () => {
+  withHostBash('settles killed when a signal ends the command there', async () => {
     ctx = await setup('through a daemon', { jobs: true })
     const jobId = await startOnExecHost(ctx, 'kill -TERM $$')
     expect(await settledOutput(ctx, jobId)).toBe('(no new output)\n[status: killed, signal: SIGTERM]')
   })
 
-  it('marks the output a stream lost to the output cap', async () => {
+  withHostBash('marks the output a stream lost to the output cap', async () => {
     ctx = await setup('through a daemon', { jobs: true, maxOutputBytes: 3 })
     const jobId = await startOnExecHost(ctx, 'printf "abcdéfg"; printf ok >&2')
     expect(await settledOutput(ctx, jobId)).toBe('fg\n[stderr]\nok\n'
       + '[some output was dropped from memory; full output: (unavailable)]\n[status: completed, exit code: 0]')
   })
 
-  it('marks a gap before the output of a stream the exec host truncated', async () => {
+  withHostBash('marks a gap before the output of a stream the exec host truncated', async () => {
     ctx = await setup('through a daemon', { jobs: true })
     const jobId = await startOnExecHost(ctx, 'head -c 200000 /dev/zero | tr "\\0" a; printf end; echo err >&2; exit 4')
     const kept = `${'a'.repeat(resultTail(dir) - 3)}end`

@@ -129,6 +129,13 @@ class CatalogAttachmentStore extends AttachmentStore {
 const root = resolve(import.meta.dirname, '..')
 const OUT = 'docs/tool-catalog.md'
 
+/** Document the default Bash deployment independently of the machine that builds the catalog. */
+class CatalogBashExecutor extends LocalBashExecutor {
+  override get program(): LocalBashExecutor['program'] {
+    return { dialect: 'bash', executable: 'bash' }
+  }
+}
+
 /** Workflow tools expose their schemas without executing a program. */
 class CatalogWorkflowEngine extends WorkflowEngine {
   start(_request: WorkflowStartRequest): WorkflowRun {
@@ -354,7 +361,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
     async mount(ctx) {
       await ctx.plugin(LocalSubprocessRuntime)
       await ctx.plugin(BashEnvPlugin)
-      await ctx.plugin(LocalBashExecutor)
+      await ctx.plugin(CatalogBashExecutor)
       // The shipped profiles compose the job registry, and the tool's
       // background surface follows it: harvest the job-backed schema.
       await ctx.plugin(LocalJobRegistry)

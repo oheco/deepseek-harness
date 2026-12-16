@@ -138,10 +138,12 @@ it.each([
   expect(resolveKitModule).toHaveBeenCalledTimes(2)
 })
 
-it('preserves the kit font defaults when font configuration is omitted', async () => {
+it('uses system fonts on HarmonyOS and kit discovery elsewhere when font configuration is omitted', async () => {
   const provider = await mount()
   await provider.convert(request)
-  expect(kit.create.mock.calls[0]![0]).not.toHaveProperty('fontDirectories')
+  if (String(process.platform) === 'openharmony') {
+    expect(kit.create.mock.calls[0]![0]?.fontDirectories).toEqual(['/system/fonts'])
+  } else expect(kit.create.mock.calls[0]![0]).not.toHaveProperty('fontDirectories')
   expect(kit.create.mock.calls[0]![0]).not.toHaveProperty('fontFallbacks')
   expect(Config({ fontDirectories: [] }).fontDirectories).toEqual([])
   expect(Config({ fontFallbacks: [] }).fontFallbacks).toEqual([])

@@ -1,5 +1,5 @@
 /**
- * Sandbox-consuming bash executor. It wraps the exact local bash argv through
+ * Sandbox-consuming bash executor. It wraps the exact local shell argv through
  * `ctx.sandbox`, inherits local process mechanics, and reports the selected
  * mode, enforcement, and denial facts. Positive runner-executable evidence
  * identifies a broken confinement runner: foreground calls throw
@@ -179,13 +179,13 @@ export class SandboxBashExecutor extends LocalBashExecutor {
    * Wrap one shell command via the `ctx.sandbox` provider. Provider errors
    * propagate unchanged; the returned argv is handed directly to the local
    * executor's subprocess path.
-   * @param command - shell source for the confined inner `bash -c`.
+   * @param command - shell source for the confined program.
    * @param policy - resolved confined execution policy.
    * @param signal - cancellation of confinement preparation.
    * @returns the provider's exact argv and settlement-classification facts.
    */
   private confine(command: string, policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv> {
-    return this.ctx.sandbox.confine(['bash', '-c', command], policy, signal)
+    return this.ctx.sandbox.confine(this.commandArgv(command), policy, signal)
   }
 }
 

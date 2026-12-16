@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use `ctx.shell` to run shell commands with bounded output or keep them running as background work. One execution handle supports foreground results and background reads. A profile can select local or sandboxed Bash or PowerShell execution without changing callers. Resolve requests before execution to make the working directory, timeout, and output limits explicit. Command exits, timeouts, and caller aborts return results; only infrastructure failures reject, while the `bash` and `pwsh` tools own model-visible rendering and sandbox guidance.
+Use `ctx.shell` to run shell commands with bounded output or keep them running as background work. One execution handle supports foreground results and background reads. A profile can select local or sandboxed Bash, zsh, or PowerShell execution without changing callers. Resolve requests before execution to make the working directory, timeout, and output limits explicit. Command exits, timeouts, and caller aborts return results; only infrastructure failures reject, while the `bash` and `pwsh` tools own model-visible rendering and sandbox guidance.
 
 ## Table of Contents
 
@@ -53,7 +53,7 @@ Every execution starts from a `ShellExecRequest` with optional fields; the execu
 
 ### Choosing and composing an executor
 
-The seam is not an executor: mount exactly one provider per composition, and the tools work unchanged. On POSIX, `dsh-bash-local` runs commands as fresh `bash -c` processes and `dsh-bash-sandbox` confines every command through the sandbox capability; on Windows, `dsh-pwsh-local` and `dsh-pwsh-sandbox` are the counterparts. Each executor's `program` identifies the executable every command spawns, and telemetry probes that same value. The `bash` and `pwsh` tools advertise escalation fields only while a sandboxing executor is mounted. The smallest composition is the executor alone:
+Mount exactly one provider per composition. On POSIX, `dsh-bash-local` starts a fresh shell and `dsh-bash-sandbox` applies the sandbox policy to the same program; on Windows, `dsh-pwsh-local` and `dsh-pwsh-sandbox` are the counterparts. Each executor's `program` identifies the dialect (`bash`, `zsh`, or `pwsh`) and executable. Tools can describe that syntax and telemetry probes that executable. The `bash` and `pwsh` tools advertise escalation fields only while a sandboxing executor is mounted. The smallest composition is the executor alone:
 
 ```yaml
 - id: bash
@@ -109,7 +109,7 @@ A spawned process belongs to the subprocess service, not to the executor: it sur
 Read these pages when the seam contract is not enough. They move from the shared subsystem reference to the concrete executors and the model-facing tools.
 
 - [Bash executor subsystem](../../../docs/subsystems/shell.md) — the request/spec vocabulary, results, and service contract in full.
-- [bash-local](../bash-local/README.md) — the default POSIX executor: fresh `bash -c` processes, budgets, and deadlines.
+- [bash-local](../bash-local/README.md) — the default POSIX executor: shell selection, budgets, and deadlines.
 - [bash-sandbox](../bash-sandbox/README.md) — the confining executor: sandbox modes, denials, and escalation.
 - [tool-bash](../tool-bash/README.md) — the model-facing `bash` tool over this seam.
 - [Capability seam](../../../docs/glossary.md#capability-seam) — the Service Definition / Provider / Consumer split this seam follows.

@@ -56,6 +56,7 @@ const LIMITS: ImageAttachmentLimits = {
   mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
 }
 
+const openHarmony = String(process.platform) === 'openharmony'
 const roots: string[] = []
 
 async function root(): Promise<string> {
@@ -67,7 +68,7 @@ async function root(): Promise<string> {
 function parentChainToRoot(path: string): string[] {
   const parents: string[] = []
   let level = resolve(path)
-  const root = parse(level).root
+  const root = openHarmony && level.startsWith('/data/storage/el2/base/') ? '/data/storage/el2/base' : parse(level).root
   while (level !== root) {
     level = dirname(level)
     parents.push(level)
@@ -90,7 +91,7 @@ describe('local attachment store', () => {
 
     await saveImageFile(storageRoot, { data: PNG, mediaType: 'image/png' }, LIMITS, POLICY)
 
-    // Each process first proves DSH_HOME durable all the way to the filesystem
+    // Each process first proves DSH_HOME durable all the way to the storage
     // root; existence alone cannot vouch for a concurrent creator's fsync.
     // Later directory creation can then stop at that process-proven boundary.
     expect(fsControl.syncedDirectories).toEqual([
@@ -143,8 +144,14 @@ describe('local attachment store', () => {
       expect((await stat(join(storageRoot, 'objects', sha256.slice(0, 2)))).mode & 0o777).toBe(0o700)
     }
     await chmod(object, 0o600)
-    await saveImageFile(storageRoot, { data: PNG, mediaType: 'image/png' }, LIMITS, POLICY)
-    if (process.platform !== 'win32') expect((await stat(object)).mode & 0o777).toBe(0o400)
+    const retry = saveImageFile(storageRoot, { data: PNG, mediaType: 'image/png' }, LIMITS, POLICY)
+    if (openHarmony) {
+      await expect(retry).rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+      expect((await stat(object)).mode & 0o777).toBe(0o600)
+    } else {
+      await retry
+      if (process.platform !== 'win32') expect((await stat(object)).mode & 0o777).toBe(0o400)
+    }
     await expect(readImageFile(storageRoot, first)).resolves.toEqual({ ref: first, data: PNG })
   })
 
@@ -287,6 +294,7 @@ describe('local attachment store', () => {
       .rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
 
     await writeFile(target, PNG)
+    if (openHarmony) await chmod(target, 0o400)
     const ref = await saveImageFile(storageRoot, { data: PNG, mediaType: 'image/png' }, LIMITS, POLICY)
     await expect(readImageFile(storageRoot, { ...ref, width: ref.width + 1 }))
       .rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })

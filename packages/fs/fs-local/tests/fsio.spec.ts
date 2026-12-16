@@ -895,6 +895,39 @@ describe('writeFileAtomic — temp-file safety', () => {
     expect((await readdir(dir)).filter(name => name.includes('.tmp'))).toEqual([])
   })
 
+  it('publishes exactly one complete guarded creation when both writers have synced their stages', async () => {
+    const file = join(dir, 'competing.txt')
+    const contents = ['a'.repeat(131072), 'b'.repeat(262144)]
+    const barrier = Promise.withResolvers<void>()
+    let ready = 0
+    const inspectTemp = async () => {
+      await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
+      if (++ready === contents.length) barrier.resolve()
+      await barrier.promise
+    }
+    const outcomes = await Promise.allSettled(contents.map(content =>
+      writeFileAtomic(file, content, undefined, undefined, { inspectTemp }, { createIfAbsent: true })
+        .finally(() => barrier.resolve())))
+    expect(ready).toBe(contents.length)
+    expect(outcomes.filter(result => result.status === 'rejected')).toMatchObject([
+      { reason: { code: 'FS_NOT_OBSERVED' } },
+    ])
+    const winner = outcomes.findIndex(result => result.status === 'fulfilled')
+    expect(await readFile(file, 'utf8')).toBe(contents[winner])
+    expect(await readdir(dir)).toEqual(['competing.txt'])
+  })
+
+  it.skipIf(process.platform === 'win32')('does not replace a symlink installed after the initial probe', async () => {
+    const file = join(dir, 'alias')
+    const target = join(dir, 'existing')
+    await writeFile(target, 'preserve')
+    await expect(writeFileAtomic(file, 'ours', undefined, undefined, {
+      inspectTemp: () => symlink(target, file),
+    }, { createIfAbsent: true })).rejects.toMatchObject({ code: 'FS_NOT_REGULAR_FILE' })
+    expect((await probeNoFollow(file))?.type).toBe('symlink')
+    expect(await readFile(target, 'utf8')).toBe('preserve')
+  })
+
   it('maps a non-collision guarded-create publication failure and cleans staging', async () => {
     const file = join(dir, 'a.txt')
     const denied = Object.assign(new Error('link denied'), { code: 'EACCES' })

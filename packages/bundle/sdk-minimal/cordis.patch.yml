@@ -148,7 +148,7 @@
       config:
         timeoutMs: 300000
         description: |-
-          Run commands in a bash shell
+          Run commands in a {{shell}} shell
           * When invoking this tool, the contents of the "command" parameter does NOT need to be XML-escaped.
           * Network access depends on the task environment. Prefer configured mirrors/proxies when they are available.
           * State is persistent across command calls and discussions with the user.

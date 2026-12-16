@@ -122,6 +122,9 @@ declare module '@deepseek-ai/cordis' {
  *   when the top-level process exits.
  */
 export abstract class SubprocessRuntime extends Service {
+  /** Node platform name where commands run, when known synchronously. An absent value does not imply local execution. */
+  declare readonly executionPlatform?: string
+
   constructor(ctx: Context) {
     super(ctx, 'subprocess')
   }

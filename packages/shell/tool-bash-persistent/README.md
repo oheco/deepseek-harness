@@ -35,7 +35,7 @@ Choose the persistent tool when work depends on cross-call state: a one-shot `ds
 
 ### Minimal configuration
 
-The default `shell` backend starts an interactive bash through `dsh-terminal-bash`; deployments may register another PTY backend and select it by name.
+Register the `shell` backend through `dsh-terminal-bash` before this tool so the tool can describe the selected dialect. OpenHarmony defaults to zsh. A backend without a dialect declaration uses the Bash protocol. Deployments can select another compatible PTY backend by name.
 
 ```yaml
 - name: '@deepseek-ai/dsh-terminal'
@@ -48,7 +48,7 @@ The default `shell` backend starts an interactive bash through `dsh-terminal-bas
 | `backendType` | `shell` | Registered PTY backend used for each agent's shell |
 | `timeoutMs` | `300,000` | Wall-clock limit for one command; timeout closes the shell |
 | `maxOutputChars` | `16,000` | Maximum retained command-output characters; fixed diagnostics are added afterward |
-| `description` | `Run commands in a persistent bash shell. State, including the current directory and exported environment variables, persists across calls for this agent.` | Model-facing environment contract; deployments may describe their environment |
+| `description` | `Run commands in a persistent {{shell}} shell. State, including the current directory and exported environment variables, persists across calls for this agent.` | Model-facing description; `{{shell}}` expands to `bash` or `zsh` at tool registration |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-bash-persistent) is the exhaustive source for every accepted field and its JSDoc.
 
@@ -85,7 +85,7 @@ This section explains the design decisions behind the tool and points at the cod
 
 ### Command flow
 
-A first command spawns the shell through `ctx.terminals.spawn`, disables input echo and history expansion (`stty -echo; set +H`), and waits for readiness. Each command is then wrapped into one physical line — a printf of the start marker, the command body escaped with `$'…'`, and a printf of the end marker plus `$?` — so embedded newlines cannot leak terminal prompts into the result. With history expansion off, `!` sequences reach bash unchanged instead of being rewritten or rejecting the whole line. The tool polls the scrollback in 1,000-line pages until the end marker appears, extracts the span, and renders it with any status marker. A timeout aborts the deadline, captures the partial output, and resets the shell.
+The first call opens a PTY and disables history expansion. Bash also disables input echo with `stty -echo`. Zsh uses bracketed paste so its line editor accepts long commands and literal tabs without interpreting them as keystrokes. The tool escapes embedded control bytes that could terminate the paste. Each command runs on one physical line between unique start and end markers; the latter includes `$?`. The tool reads scrollback in 1,000-line pages and returns output between the markers, excluding command echo. A timeout captures partial output and resets the shell.
 
 </details>
 
@@ -113,7 +113,7 @@ Read these pages when the package-level contract is not enough. They move from t
 
 #### What the model sees
 
-The generated [`bash` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-bash-persistent), including the configured `description`. The plugin contributes no standalone system-prompt section; the deployment owns persona and environment guidance.
+The [`bash` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-bash-persistent) includes the expanded `description`. The command parameter identifies the syntax as bash or zsh. The plugin contributes no standalone system-prompt section; the deployment owns persona and environment guidance.
 
 #### Token effect
 

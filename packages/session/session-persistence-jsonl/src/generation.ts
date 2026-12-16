@@ -179,7 +179,7 @@ interface GenerationFileSystem {
   readdir(path: string): Promise<string[]>
   stat(path: string): Promise<JsonlPhysicalIdentity>
   lstat(path: string): Promise<{ isFile(): boolean; isSymbolicLink(): boolean }>
-  link(existingPath: string, newPath: string): Promise<void>
+  publishNew: typeof publishNewFilePosix
   rm(path: string): Promise<void>
 }
 
@@ -213,13 +213,29 @@ export interface JsonlGenerationRuntime {
   ): Promise<JsonlVerifiedGeneration>
 }
 
+/**
+ * Atomically create a log entry without replacing a competing writer's file.
+ * @param staged - synced temporary file, never a committed generation.
+ * @param target - final generation path in the same directory.
+ * @returns whether publication consumed the staging name or left a redundant link.
+ */
+export async function publishNewFilePosix(staged: string, target: string): Promise<'moved' | 'linked'> {
+  if (String(process.platform) === 'openharmony') {
+    const { renameNoReplace } = await import('@deepseek-ai/node-addon-system/flock')
+    await renameNoReplace(staged, target)
+    return 'moved'
+  }
+  await fsLink(staged, target)
+  return 'linked'
+}
+
 const defaultFileSystem: GenerationFileSystem = {
   open: (path, flags, mode) => fsOpen(path, flags, mode),
   readFile: (path, signal) => fsReadFile(path, signal === undefined ? undefined : { signal }),
   readdir: path => fsReaddir(path),
   stat: path => fsStat(path, { bigint: true }),
   lstat: path => fsLstat(path),
-  link: fsLink,
+  publishNew: publishNewFilePosix,
   rm: path => fsRm(path, { force: true }),
 }
 
@@ -817,28 +833,17 @@ async function publishCurrentExclusive(
   staged: string,
   currentPath: string,
   internals: JsonlGenerationInternals,
-): Promise<boolean> {
-  if (internals.platform === 'win32') {
-    try {
-      await internals.publishNewWin32(staged, currentPath)
-      return true
-    } catch (error) {
-      /* v8 ignore else -- native helper tests own non-collision Win32 failures. */
-      if (isEEXIST(error)) return false
-      /* v8 ignore next -- the filesystem error is already complete. */
-      throw error
-    }
-  }
+): Promise<'moved' | 'linked' | 'exists'> {
   try {
-    await internals.fs.link(staged, currentPath)
+    if (internals.platform === 'win32') {
+      await internals.publishNewWin32(staged, currentPath)
+      return 'moved'
+    }
+    return await internals.fs.publishNew(staged, currentPath)
   } catch (error) {
-    /* v8 ignore else -- a non-collision filesystem error propagates unchanged. */
-    if (isEEXIST(error)) return false
-    /* v8 ignore next -- the filesystem error is already complete. */
+    if (isEEXIST(error)) return 'exists'
     throw error
   }
-  await syncDirectory(dirname(currentPath), internals)
-  return true
 }
 
 function asError(error: unknown): Error {
@@ -908,10 +913,11 @@ async function publishPreparedMigration(
       throw new JsonlGenerationSourceChangedError(sourcePath)
     }
     const published = await publishCurrentExclusive(staged.path, currentPath, internals)
-    if (published && internals.platform === 'win32') staged = { ...staged, path: '' }
+    if (published === 'moved') staged = { ...staged, path: '' }
+    if (published !== 'exists') await syncDirectory(dirname(currentPath), internals)
     await internals.barrier('after-publication', 1)
     let currentIdentity: JsonlPhysicalIdentity
-    if (published) {
+    if (published !== 'exists') {
       if (staged.path !== '') {
         await removeCommittedTemporary(staged.path, internals)
         staged = { ...staged, path: '' }

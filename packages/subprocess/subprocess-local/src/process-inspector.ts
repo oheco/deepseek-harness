@@ -2,8 +2,12 @@
 
 import { closeSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
+import { SubprocessError } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessTerminalSignal } from '@deepseek-ai/dsh-subprocess'
 import { createWindowsProcessInspector } from './windows-inspector.ts'
+
+const requireKoffi = createLazyRequire<typeof import('koffi')['default']>('koffi', import.meta.url)
 
 /** PID plus start identity, preventing teardown escalation after PID reuse. */
 export interface ProcessIdentity {
@@ -21,7 +25,7 @@ interface FileStatus {
  * single readiness poll or teardown pass asks.
  *
  * The table is read at most once, on the first question that needs it — a
- * `/bin/ps` fork on macOS, a `/proc` walk on Linux, a Toolhelp32 enumeration on
+ * `/bin/ps` fork on macOS, a `/proc` walk on Linux or OpenHarmony, a Toolhelp32 enumeration on
  * Windows. Later questions never re-read it, which is what keeps a poll's cost
  * independent of how many descendants the running command spawned. Windows
  * liveness needs no table at all: wait state is a per-handle question there, so
@@ -56,7 +60,7 @@ export interface ProcessSnapshot {
 
 /** Injectable OS process operations used by one local PTY session. */
 export interface ProcessInspector {
-  foregroundPgid(shellPid: number): number | undefined
+  foregroundPgid(shellPid: number, masterFd?: number): number | undefined
   /**
    * Report whether the foreground group waits on the terminal shell's stdin.
    *
@@ -109,6 +113,8 @@ export interface ProcessInspectorInternals {
   close(fd: number): void
   exec(file: string, args: string[]): string
   kill(pid: number, signal: NodeJS.Signals): void
+  /** OpenHarmony PTY driver query; defaults to libc's tcgetpgrp. */
+  tcgetpgrp?(fd: number): number
 }
 
 /* v8 ignore start -- thin OS bindings; injected logic is unit-tested and real platform composition exercises them. */
@@ -137,7 +143,7 @@ interface ProcStat {
 }
 
 /**
- * Parse fields used from Linux `/proc/<pid>/stat`, including parenthesized comm text.
+ * Parse the shared `/proc/<pid>/stat` fields, including parenthesized comm text.
  * @param text - complete stat line.
  * @returns Parsed identity/group fields, or undefined for malformed input.
  */
@@ -159,7 +165,7 @@ export function parseProcStat(text: string): ProcStat | undefined {
   return { pid, parentPid, pgrp, session, state, ttyDevice, tpgid, started }
 }
 
-function readLinuxStat(internals: ProcessInspectorInternals, pid: number): ProcStat | undefined {
+function readProcStat(internals: ProcessInspectorInternals, pid: number): ProcStat | undefined {
   try {
     return parseProcStat(internals.readFile(`/proc/${pid}/stat`))
   } catch (_unreadableProcEntry) {
@@ -197,7 +203,7 @@ function readLinuxTerminalDevice(
 }
 
 /**
- * Find an executing member of a Linux process group. `false` means the group
+ * Find an executing group member through procfs. `false` means the group
  * contains only zombie/dead entries; `undefined` means the process table could
  * not prove either outcome. A still-executing `knownMember` is returned from
  * its own stat entry without enumerating `/proc`, so repeated polls of a
@@ -214,7 +220,7 @@ export function linuxProcessGroupLiveMember(
   internals: ProcessInspectorInternals = DEFAULT_INTERNALS,
 ): number | false | undefined {
   if (knownMember !== undefined) {
-    const known = readLinuxStat(internals, knownMember)
+    const known = readProcStat(internals, knownMember)
     if (known?.pgrp === processGroupId && !quiescent(known.state)) return knownMember
   }
   let entries: string[]
@@ -226,7 +232,7 @@ export function linuxProcessGroupLiveMember(
   let matched = false
   for (const entry of entries) {
     if (!/^\d+$/.test(entry)) continue
-    const stat = readLinuxStat(internals, Number(entry))
+    const stat = readProcStat(internals, Number(entry))
     if (stat?.pgrp !== processGroupId) continue
     matched = true
     if (!quiescent(stat.state)) return stat.pid
@@ -360,7 +366,7 @@ function syscallWaitsOnStdin(
 abstract class PosixProcessInspector implements ProcessInspector {
   constructor(protected readonly internals: ProcessInspectorInternals) {}
 
-  abstract foregroundPgid(shellPid: number): number | undefined
+  abstract foregroundPgid(shellPid: number, masterFd?: number): number | undefined
   abstract isStdinWaiting(pgid: number, shellPid: number): boolean
   abstract snapshot(): ProcessSnapshot
   abstract isAlive(identity: ProcessIdentity): boolean
@@ -436,41 +442,9 @@ function processTree(entries: ProcessTreeEntry[], rootPid: number): ProcessIdent
   return result
 }
 
-class LinuxProcessInspector extends PosixProcessInspector {
-  constructor(
-    private readonly arch: NodeJS.Architecture,
-    internals: ProcessInspectorInternals,
-  ) {
-    super(internals)
-  }
-
-  foregroundPgid(shellPid: number): number | undefined {
-    const tpgid = readLinuxStat(this.internals, shellPid)?.tpgid
-    return tpgid !== undefined && tpgid > 0 ? tpgid : undefined
-  }
-
-  isStdinWaiting(pgid: number, shellPid: number): boolean {
-    const tables = linuxSyscallTables(this.arch)
-    if (tables === undefined) return false
-    const shell = readLinuxStat(this.internals, shellPid)
-    if (shell === undefined) return false
-    const terminalDevice = readLinuxTerminalDevice(this.internals, shellPid, shell.ttyDevice)
-    if (terminalDevice === undefined) return false
-    for (const pid of numericEntries(this.internals, '/proc') ?? []) {
-      const process = readLinuxStat(this.internals, pid)
-      if (process?.pgrp !== pgid) continue
-      for (const tid of numericEntries(this.internals, `/proc/${pid}/task`) ?? []) {
-        const syscall = readSyscall(this.internals, pid, tid)
-        if (syscall !== undefined
-          && syscallWaitsOnStdin(this.internals, pid, tid, syscall, tables)
-          && readLinuxTerminalDevice(this.internals, pid, process.ttyDevice, tid) === terminalDevice) return true
-      }
-    }
-    return false
-  }
-
+abstract class ProcfsProcessInspector extends PosixProcessInspector {
   isAlive(identity: ProcessIdentity): boolean {
-    const stat = readLinuxStat(this.internals, identity.pid)
+    const stat = readProcStat(this.internals, identity.pid)
     return stat?.started === identity.started && !quiescent(stat.state)
   }
 
@@ -479,7 +453,7 @@ class LinuxProcessInspector extends PosixProcessInspector {
     if (pids === undefined) throw new Error('Cannot inspect processes: /proc directory is unreadable')
     let complete = true
     const rows = pids.flatMap((pid) => {
-      const stat = readLinuxStat(this.internals, pid)
+      const stat = readProcStat(this.internals, pid)
       if (stat === undefined) complete = false
       return stat === undefined ? [] : [{
         pid,
@@ -491,7 +465,69 @@ class LinuxProcessInspector extends PosixProcessInspector {
     })
     return new PosixProcessSnapshot(rows, complete)
   }
+}
 
+class LinuxProcessInspector extends ProcfsProcessInspector {
+  constructor(
+    private readonly arch: NodeJS.Architecture,
+    internals: ProcessInspectorInternals,
+  ) {
+    super(internals)
+  }
+
+  foregroundPgid(shellPid: number): number | undefined {
+    const tpgid = readProcStat(this.internals, shellPid)?.tpgid
+    return tpgid !== undefined && tpgid > 0 ? tpgid : undefined
+  }
+
+  isStdinWaiting(pgid: number, shellPid: number): boolean {
+    const tables = linuxSyscallTables(this.arch)
+    if (tables === undefined) return false
+    const shell = readProcStat(this.internals, shellPid)
+    if (shell === undefined) return false
+    const terminalDevice = readLinuxTerminalDevice(this.internals, shellPid, shell.ttyDevice)
+    if (terminalDevice === undefined) return false
+    for (const pid of numericEntries(this.internals, '/proc') ?? []) {
+      const process = readProcStat(this.internals, pid)
+      if (process?.pgrp !== pgid) continue
+      for (const tid of numericEntries(this.internals, `/proc/${pid}/task`) ?? []) {
+        const syscall = readSyscall(this.internals, pid, tid)
+        if (syscall !== undefined
+          && syscallWaitsOnStdin(this.internals, pid, tid, syscall, tables)
+          && readLinuxTerminalDevice(this.internals, pid, process.ttyDevice, tid) === terminalDevice) return true
+      }
+    }
+    return false
+  }
+}
+
+function loadTcgetpgrp(): (fd: number) => number {
+  try {
+    return requireKoffi().load(null).func('int tcgetpgrp(int)') as (fd: number) => number
+  } catch (error) {
+    throw new SubprocessError(
+      'subprocess-local: OpenHarmony terminals require the libc tcgetpgrp binding',
+      'SUBPROCESS_PTY_UNAVAILABLE', { cause: error },
+    )
+  }
+}
+
+class OpenHarmonyProcessInspector extends ProcfsProcessInspector {
+  private readonly tcgetpgrp = this.internals.tcgetpgrp ?? loadTcgetpgrp()
+
+  foregroundPgid(shellPid: number, masterFd?: number): number | undefined {
+    // OpenHarmony reports zero tty_nr and tpgid even on a live controlling PTY.
+    if (masterFd === undefined || !Number.isSafeInteger(masterFd) || masterFd < 0) return undefined
+    const pgid = this.tcgetpgrp(masterFd)
+    if (!Number.isSafeInteger(pgid) || pgid <= 1) return undefined
+    const leader = readProcStat(this.internals, pgid)
+    return leader?.session === shellPid && leader.pgrp === pgid ? pgid : undefined
+  }
+
+  isStdinWaiting(): boolean {
+    // The per-thread syscall entry needed to prove an input wait is unavailable.
+    return false
+  }
 }
 
 // `ps` exposes neither the session id nor a state column in this format, so a
@@ -549,11 +585,12 @@ class MacProcessInspector extends PosixProcessInspector {
  * @returns Platform process inspector.
  */
 export function createProcessInspector(
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform | 'openharmony' = process.platform,
   arch: NodeJS.Architecture = process.arch,
   internals: ProcessInspectorInternals = DEFAULT_INTERNALS,
 ): ProcessInspector {
   if (platform === 'linux') return new LinuxProcessInspector(arch, internals)
+  if (platform === 'openharmony') return new OpenHarmonyProcessInspector(internals)
   if (platform === 'darwin') return new MacProcessInspector(internals)
   if (platform === 'win32') return createWindowsProcessInspector()
   throw new Error(`subprocess-local: terminal inspection is unsupported on platform ${platform}`)

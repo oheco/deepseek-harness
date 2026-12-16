@@ -121,6 +121,13 @@ registerBackend(backend: TerminalBackend): () => void
 listBackends(): string[]
 
 /**
+ * Identify the command syntax advertised by a registered terminal backend.
+ * @param type - backend type selected for new sessions.
+ * @returns the shell dialect, or undefined for unknown types and backends that do not declare one.
+ */
+shellDialect(type: string): string | undefined
+
+/**
  * Create and publish one owner-scoped session after backend setup succeeds.
  * @param owner - exact registered Agent that owns access and cleanup.
  * @param request - backend type plus optional owner-local name and cwd.

@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write ohos/README.md
+/deepseek-harness-for-harmonyos-pc-arm64:
+  en: 84306fb63a2fcafc
+  zh: 341403f0b1c1289b
+/deepseek-harness-for-harmonyos-pc-arm64/running:
+  en: 29df85ca55460201
+  zh: 3aba2892cc78ba34
+/deepseek-harness-for-harmonyos-pc-arm64/platform-behavior:
+  en: 556f572722067176
+  zh: 4bad13149f39880d
+/deepseek-harness-for-harmonyos-pc-arm64/building-from-the-checkout:
+  en: 72ac408f1837820e
+  zh: 209215365c13f340
+/deepseek-harness-for-harmonyos-pc-arm64/testing-a-local-candidate:
+  en: ae08d62dc9c53d50
+  zh: c697582ed9303c57

@@ -178,6 +178,10 @@ describe('bash tool through the agent loop', () => {
     await waitForIdle(ctx, agent)
 
     const log = events(agent)
+    const schema = adapter.requests[0]?.tools?.find(tool => tool.name === 'bash')
+    expect(schema?.description).toContain(String(process.platform) === 'openharmony'
+      ? 'Use zsh syntax locally; remote execution hosts use `bash -c`.'
+      : 'Execute a bash command (`bash -c`)')
     const toolCall = findEvent(log, 'tool/call')
     expect(toolCall.data.name).toBe('bash')
 

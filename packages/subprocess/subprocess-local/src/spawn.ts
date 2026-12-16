@@ -65,7 +65,7 @@ export interface SpawnInternals {
   taskkill?: (pid: number) => void
   /** Host platform override for signalling decisions. */
   platform?: NodeJS.Platform
-  /** Linux process-group live-member probe (defaults to `/proc` inspection); receives the member PID it last returned. */
+  /** Procfs process-group live-member probe; receives the member PID it last returned. */
   linuxProcessGroupLiveMember?: (processGroupId: number, knownMember: number | undefined) => number | false | undefined
 }
 
@@ -130,7 +130,7 @@ export function taskkillProcessTree(pid: number | undefined): void {
  * signal value force-terminates — Node maps signals to TerminateProcess).
  */
 function signalTree(
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform | 'openharmony',
   pid: number | undefined,
   sig: NodeJS.Signals,
   child: ChildProcess,
@@ -203,7 +203,7 @@ function directChildResult(child: ChildProcess): Promise<SubprocessOutcome> {
 }
 
 function fallbackOwner(
-  platform: NodeJS.Platform,
+  platform: NodeJS.Platform | 'openharmony',
   pid: number | undefined,
   child: ChildProcess,
   taskkill: (pid: number) => void,
@@ -224,7 +224,7 @@ function fallbackOwner(
     if (platform === 'win32') return child.exitCode === null && child.signalCode === null
     try {
       process.kill(-pid, 0)
-      if (directSettled && platform === 'linux') {
+      if (directSettled && (platform === 'linux' || platform === 'openharmony')) {
         const member = linuxGroupLiveMember(pid, liveMember)
         if (member === false) return false
         if (member !== undefined) liveMember = member

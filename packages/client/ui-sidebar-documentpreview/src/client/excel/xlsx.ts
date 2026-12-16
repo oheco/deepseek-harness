@@ -109,10 +109,12 @@ export async function convertXlsx(bytes: Uint8Array<ArrayBuffer>, limits: ExcelL
       id: String(worksheet.id), name: worksheet.name, order, status, hide: visible ? 0 : 1,
       row, column,
       config, celldata, showGridLines: view?.showGridLines !== false,
-      defaultRowHeight: worksheet.properties.defaultRowHeight * 96 / 72,
       luckysheet_select_save: initialSelection(config),
     }
-    if (worksheet.properties.defaultColWidth !== undefined) sheet.defaultColWidth = columnPixels(worksheet.properties.defaultColWidth)
+    // Without sheetFormatPr, ExcelJS can leave the defaults unset. NaN makes the grid's row offsets unusable.
+    const { defaultRowHeight, defaultColWidth } = worksheet.properties
+    if (Number.isFinite(defaultRowHeight) && defaultRowHeight > 0) sheet.defaultRowHeight = defaultRowHeight * 96 / 72
+    if (defaultColWidth !== undefined && Number.isFinite(defaultColWidth) && defaultColWidth > 0) sheet.defaultColWidth = columnPixels(defaultColWidth)
     if (view?.state === 'frozen' && (view.xSplit || view.ySplit)) {
       sheet.frozen = {
         type: view.xSplit && view.ySplit ? 'rangeBoth' : view.ySplit ? 'rangeRow' : 'rangeColumn',

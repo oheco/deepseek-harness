@@ -16,6 +16,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { SANDBOX_UNAVAILABLE, SandboxProvider, SandboxUnavailableError } from '@deepseek-ai/dsh-sandbox'
 import type { ConfinedArgv, SandboxExecutionPolicy, SandboxMode, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
+import { LocalSandboxProvider } from '@deepseek-ai/dsh-sandbox-local'
 import { SandboxBashExecutor } from '@deepseek-ai/dsh-bash-sandbox'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import type { SubprocessHandle, SubprocessOutputReader } from '@deepseek-ai/dsh-subprocess'
@@ -33,6 +34,8 @@ function start(x: { execute(spec: ShellExecSpec): Promise<ShellExecution> }, spe
 
 
 const spillDir = mkdtempSync(join(tmpdir(), 'dsh-bash-sandbox-spec-'))
+const openHarmony = String(process.platform) === 'openharmony'
+const shellArgv = openHarmony ? ['/usr/bin/zsh', '-f', '-c'] : ['bash', '-c']
 
 afterAll(() => {
   rmSync(spillDir, { recursive: true, force: true })
@@ -105,6 +108,28 @@ function executionPolicy(mode: SandboxMode, workspaceRoot = resolve(process.cwd(
 }
 
 describe('the provider hand-off', () => {
+  it.runIf(openHarmony)('refuses both confined modes before a foreground or background spawn without a runner', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(PersistedSessionDataService)
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(LocalSandboxProvider)
+      await ctx.plugin(SandboxPolicyService, { mode: 'read-only', workspaceRoot: spillDir })
+      await ctx.plugin(LocalSubprocessRuntime)
+      await ctx.plugin(SandboxBashExecutor)
+      const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+      for (const mode of ['read-only', 'workspace-write'] as const) {
+        for (const onExpiry of ['kill', 'none'] as const) {
+          const spec = ctx.shell.resolve({ command: 'print forbidden', onExpiry, sandboxPolicy: executionPolicy(mode, spillDir) })
+          await expect(ctx.shell.execute(spec)).rejects.toMatchObject({ code: SANDBOX_UNAVAILABLE })
+        }
+      }
+      expect(spawn).not.toHaveBeenCalled()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('reports caller cancellation when a failed launch result is read after abort', async () => {
     const { ctx, bash } = await setup({}, () => passthrough(['node']))
     const controller = new AbortController()
@@ -190,30 +215,30 @@ describe('the provider hand-off', () => {
       await entered.promise
       expect(published).toBe(false)
       expect(spawn).not.toHaveBeenCalled()
-      response.resolve(passthrough(['bash', '-c', 'printf ready']))
+      response.resolve(passthrough([...shellArgv, 'printf ready']))
       const process = await pending
       await process.done
       expect(process.readOutput().delta).toBe('ready')
       expect(spawn).toHaveBeenCalledOnce()
     } finally {
-      response.resolve(passthrough(['bash', '-c', 'printf ready']))
+      response.resolve(passthrough([...shellArgv, 'printf ready']))
       await ctx.fiber.dispose()
     }
   })
 
-  it('hands the provider the exact bash argv and the per-call policy, and runs the returned argv', async () => {
+  it('hands the provider the exact shell argv and the per-call policy, and runs the returned argv', async () => {
     const { bash, calls } = await setup()
     const result = await run(bash, bash.resolve({ command: 'echo \'a b\' "c\'d"' }))
     expect(result.stdout.text).toBe('a b c\'d\n')
     expect(result.sandbox).toEqual({ mode: 'read-only', denied: false, enforcement: 'full' })
     expect(calls).toEqual([{
-      argv: ['bash', '-c', 'echo \'a b\' "c\'d"'],
+      argv: [...shellArgv, 'echo \'a b\' "c\'d"'],
       policy: { mode: 'read-only', workspaceRoot: resolve(process.cwd()) },
     }])
   })
 
   it('hands the provider\'s returned argv directly to ctx.subprocess.spawn', async () => {
-    const returnedArgv = ['env', 'DSH_WRAP=1', 'bash', '-c', 'printf "%s" "$DSH_WRAP"']
+    const returnedArgv = ['env', 'DSH_WRAP=1', ...shellArgv, 'printf "%s" "$DSH_WRAP"']
     const { ctx, bash } = await setup({}, () => ({ argv: returnedArgv, enforcement: 'full', denialSignatures: UNIX_SIGNATURES, runnerFailureRules: RUNNER_FAILURE }))
     const spawn = vi.spyOn(ctx.subprocess, 'spawn')
     const result = await run(bash, bash.resolve({ command: 'printf "%s" "$DSH_WRAP"' }))
@@ -223,9 +248,9 @@ describe('the provider hand-off', () => {
     expect(result.sandbox).toEqual({ mode: 'read-only', denied: false, enforcement: 'full' })
   })
 
-  it('starts a non-Bash runner before the confined inner Bash evaluates BASH_ENV', async () => {
+  it('starts the runner before the shell and skips user startup hooks with zsh -f', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-bash-env-order-'))
-    const hook = join(dir, 'hook.sh')
+    const hook = join(dir, '.zshenv')
     const order = join(dir, 'order.txt')
     writeFileSync(hook, 'printf "hook\\n" >> "$DSH_ORDER_FILE"\n')
     const runnerScript = [
@@ -245,11 +270,11 @@ describe('the provider hand-off', () => {
     try {
       const result = await run(bash, bash.resolve({
         command: 'true',
-        env: { BASH_ENV: hook },
+        env: { BASH_ENV: hook, ZDOTDIR: dir },
         dshEnv: { DSH_ORDER_FILE: order },
       }))
       expect(result.exitCode).toBe(0)
-      expect(readFileSync(order, 'utf8')).toBe('runner\nhook\n')
+      expect(readFileSync(order, 'utf8')).toBe(openHarmony ? 'runner\n' : 'runner\nhook\n')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

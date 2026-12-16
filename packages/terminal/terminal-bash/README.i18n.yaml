@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/terminal/terminal-bash/README.md
 /:
-  en: 7451cb97579aa088
-  zh: 836bff293fae7bd3
+  en: 7c31b03d1597ece0
+  zh: f1c425ed437dac7e
 /deepseek-ai-dsh-terminal-bash:
   en: 70eb464a6754f633
   zh: f7ad67d8a9eb7195
 /deepseek-ai-dsh-terminal-bash/summary:
-  en: b50ba02f6602a1fd
-  zh: 1c954a0e0999280d
+  en: b802982da988ce73
+  zh: e52b7831ea2c7420
 /deepseek-ai-dsh-terminal-bash/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -24,11 +24,11 @@
   en: 71449ef1985b2f1b
   zh: 562e9b5ef73cd5e1
 /deepseek-ai-dsh-terminal-bash/use-this-package/configuration:
-  en: 2a10fc681cee698d
-  zh: ac60c8918bae3c85
+  en: 0cf8e9569c8fd151
+  zh: 773fe19555b01771
 /deepseek-ai-dsh-terminal-bash/use-this-package/shell-dialects-and-readiness:
-  en: 2cab01d85f524e3d
-  zh: 0d00b3e399a935b1
+  en: 878eac7779c06a5a
+  zh: a5ed3004ae7212de
 /deepseek-ai-dsh-terminal-bash/use-this-package/sandboxing-and-safe-operation:
   en: 39e0f0b429b024a7
   zh: 440171193664d13b
@@ -39,8 +39,8 @@
   en: 97f4f07114f5a995
   zh: d30b07058a3103c7
 /deepseek-ai-dsh-terminal-bash/understand-the-implementation/design-concept:
-  en: e49125cab43b475c
-  zh: 49b425f789b864c9
+  en: 304e45d1a4e9dd04
+  zh: b6092291ac49f92c
 /deepseek-ai-dsh-terminal-bash/understand-the-implementation/source-map:
   en: 9a525f7a7228a09b
   zh: d57537edfacc9f8b
@@ -84,8 +84,8 @@
   en: 5e4dc482b93e2b06
   zh: 5b56af99bcfd74ed
 /deepseek-ai-dsh-terminal-bash/known-limitations-and-deferred-work:
-  en: 2dc221de0d3a76a7
-  zh: 822cef044e765459
+  en: 11309bdac98753a0
+  zh: 1ad531d7c8f5c90e
 /deepseek-ai-dsh-terminal-bash/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

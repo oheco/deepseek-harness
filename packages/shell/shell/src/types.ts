@@ -13,7 +13,7 @@ import type { CollectedOutput, DshEnvironment, SubprocessOutputReader } from '@d
 export { DSH_ENV_PREFIX } from '@deepseek-ai/dsh-subprocess'
 
 /** Calling-contract dialect an executor implements. */
-export type ShellDialect = 'bash' | 'pwsh'
+export type ShellDialect = 'bash' | 'zsh' | 'pwsh'
 
 /** Identity of the shell program a {@link ShellExecutor} runs commands through. */
 export interface ShellProgram {

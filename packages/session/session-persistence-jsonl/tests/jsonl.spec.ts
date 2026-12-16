@@ -1475,6 +1475,37 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     await handle.close()
   })
 
+  it.each(['write', 'collision'])('removes its first staging file after a %s failure', async (failure) => {
+    const m = meta('first-write', '/work')
+    const handle = await ctx.sessionPersistence.create(m)
+    const path = rawLogPath(root, m.cwd, m.id)
+    const fs = await import('node:fs/promises')
+    const original = fs.open
+    const spy = vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+      const file = await original(...args)
+      if (args[1] === 'wx' && String(args[0]).startsWith(`${path}.`)) {
+        if (failure === 'collision') {
+          await writeFile(path, 'competitor', { flag: 'wx' })
+        } else {
+          vi.spyOn(file, 'writeFile').mockImplementationOnce(async () => {
+            await file.write('partial')
+            throw new Error('partial first write')
+          })
+        }
+      }
+      return file
+    })
+    try {
+      await expect(handle.append(oneTurnLog())).rejects.toThrow(failure === 'write' ? /partial first write/ : /EEXIST/)
+      if (failure === 'collision') expect(await readFile(path, 'utf8')).toBe('competitor')
+      else await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect((await readdir(dirname(path))).filter(name => name.endsWith('.tmp'))).toEqual([])
+    } finally {
+      spy.mockRestore()
+      await handle.close()
+    }
+  })
+
   it('flush materializes an explicitly durable empty session without an event row', async () => {
     const m = meta('durable-empty', '/work')
     const handle = await ctx.sessionPersistence.create(m)

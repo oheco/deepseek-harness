@@ -95,7 +95,7 @@ class MinimalImageAdapter extends LlmAdapter {
     yield { type: 'finish', reason: { kind: first ? 'tool-calls' : 'stop' } }
   }
 }
-const MINIMAL_BASH_DESCRIPTION = `Run commands in a bash shell
+const MINIMAL_BASH_DESCRIPTION = `Run commands in a ${String(process.platform) === 'openharmony' ? 'zsh' : 'bash'} shell
 * When invoking this tool, the contents of the "command" parameter does NOT need to be XML-escaped.
 * Network access depends on the task environment. Prefer configured mirrors/proxies when they are available.
 * State is persistent across command calls and discussions with the user.

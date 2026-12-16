@@ -30,6 +30,8 @@ Importing either entry does not load an addon. A missing Landlock executable pro
 
 Linux x64/arm64 packages contain the static Landlock executable and separate glibc/musl `system.node` files. macOS x64/arm64 packages contain `system.node` only. Landlock additionally needs an enforcing Linux kernel; Windows uses the Harness's existing locking implementation. The [support matrix](docs/support-matrix.md) names builders and verification owners.
 
+The local HarmonyOS ARM64 build supplies flock and atomic no-replace renames without a Landlock launcher. It uses the running Node installation's OHOS compiler and signing wrapper. Bundle the signed addon with the [entry](packages/entry/README.md); the npm platform packages do not include it.
+
 ## Development
 
 From this directory, `pnpm build:ts` builds the entry, `pnpm build:native` builds the host's declared native payload, and `pnpm build:test-oracle` builds an independent flock syscall fixture. Then `pnpm test` exercises entry, lock, packaging, and available kernel behavior. Linux requires musl-gcc for a complete build; macOS uses cc. The root `pnpm run build:native-system` builds only the current host addon for source tests.

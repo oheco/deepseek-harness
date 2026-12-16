@@ -1,6 +1,6 @@
 /** XLSX formatting, cached formula results, and resource admission. */
 import ExcelJS from 'exceljs'
-import { strToU8, unzipSync, zipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
 import { convertExcel } from '../src/client/excel/convert.ts'
 import { EXCEL_DEFAULTS } from '../src/defaults.ts'
@@ -81,6 +81,18 @@ describe('Excel conversion', () => {
     await expect(convertExcel(new Uint8Array(await workbook.xlsx.writeBuffer()), 'xlsx', limits)).rejects.toMatchObject({ code: 'invalid' })
   })
 
+  it('lets the grid size the first row when an XLSX omits sheetFormatPr', async () => {
+    const workbook = new ExcelJS.Workbook()
+    workbook.addWorksheet('Preview').getCell('A1').value = 'Office preview 中文文档'
+    const parts = unzipSync(new Uint8Array(await workbook.xlsx.writeBuffer()))
+    const path = 'xl/worksheets/sheet1.xml'
+    parts[path] = strToU8(strFromU8(parts[path]!).replace(/<sheetFormatPr\b[^>]*\/>/u, ''))
+    const { sheets } = await convertExcel(new Uint8Array(zipSync(parts)), 'xlsx', limits)
+    expect(sheets[0]).toMatchObject({ row: 1, column: 1, celldata: [{ r: 0, c: 0, v: { m: 'Office preview 中文文档' } }] })
+    expect(sheets[0]).not.toHaveProperty('defaultRowHeight')
+    expect(sheets[0]).not.toHaveProperty('defaultColWidth')
+  })
+
   it('ignores row and column layout outside emitted cell bounds', async () => {
     const workbook = new ExcelJS.Workbook()
     const sheet = workbook.addWorksheet('Layout')
@@ -107,6 +119,7 @@ describe('Excel conversion', () => {
     const workbook = new ExcelJS.Workbook()
     const sheet = workbook.addWorksheet('Styles')
     sheet.properties.defaultColWidth = 12
+    sheet.properties.defaultRowHeight = 18
     sheet.getColumn(1).width = 0.5
     const light = { theme: 4, tint: 0.5 }
     const dark = { theme: 4, tint: -0.5 }
@@ -128,7 +141,7 @@ describe('Excel conversion', () => {
     sheet.getCell('G1').value = 'No underline'
     sheet.getCell('G1').font = { underline: 'none' }
     const result = await convertExcel(new Uint8Array(await workbook.xlsx.writeBuffer()), 'xlsx', limits)
-    expect(result.sheets[0]).toMatchObject({ defaultColWidth: 89, config: { columnlen: { 0: 6 } } })
+    expect(result.sheets[0]).toMatchObject({ defaultRowHeight: 24, defaultColWidth: 89, config: { columnlen: { 0: 6 } } })
     const cells = result.sheets[0]!.celldata!
     expect(cells[0]!.v).toMatchObject({ fc: '#a7c0de', bg: '#28415f', cl: 1, un: 1, ht: 2, vt: 1, tb: '2', tr: '3' })
     expect(cells[1]!.v).toMatchObject({ ht: 1, vt: 2, rt: 45 })

@@ -4,6 +4,9 @@ import { fileURLToPath } from 'node:url';
 
 /** @returns The built addon's private callback binding for this host. */
 export function loadFlockBinding() {
+  if (`${process.platform}-${process.arch}` === 'openharmony-arm64') {
+    return createRequire(import.meta.url)('../../packages/entry/bin/openharmony-arm64/system.node');
+  }
   const libc = process.platform === 'linux'
     ? `${process.report.getReport().header.glibcVersionRuntime ? 'glibc' : 'musl'}/`
     : '';

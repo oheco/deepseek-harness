@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-tool-bash` 运行 Bash 命令并返回 stdout、stderr 与退出标记。每次调用使用全新 shell；cwd、变量和函数不会保留。组合中有 job 注册表时，每条命令从启动起就是一个 job：`run_in_background` 立即返回 id，超过超时仍在运行的前台命令返回同一个 id，`job_output`/`job_kill` 收集并停止它。命令获得受管 `DSH_*` 环境；沙箱拒绝可携带更宽的 `sandbox_permissions`、一句 `justification` 与用户批准重试一次。非零退出是供 agent（智能体）解读的结果。请将 `dsh-bash-local` 或 `dsh-bash-sandbox` 等执行器与 `dsh-shell-env` 一起挂载。
+`bash` 工具在全新的 shell 中运行命令并返回 stdout、stderr 与退出标记。在 OpenHarmony 上使用 zsh 语法，在其他 POSIX 系统上使用 Bash 语法。组合中有 job 注册表时，`run_in_background` 立即返回 job id；超时仍在运行的前台命令返回同一个 id。用 `job_output` 和 `job_kill` 收集输出和停止任务。本地命令获得受管 `DSH_*` 环境。申请更宽的沙箱模式需要说明理由并获得用户批准。非零退出是供 agent（智能体）解读的结果。
 
 ## 目录
 
@@ -27,7 +27,7 @@ kind: "package-reference"
 
 新命令从 Session 的当前工作目录启动。相对 `workdir` 从该目录解析；单次调用的覆盖值与后台任务不会改变该目录。
 
-在 agent 需要运行 bash 命令的任何组合中加载本插件：一旦挂载执行器提供方与 `dsh-shell-env` 注册表，它就注册 `bash` 工具，并在 `tools`、`shell`、`systemPrompt` 与 `shellEnv` 服务就绪之前保持等待。
+加载本插件让 agent 运行 shell 命令。`tools`、`shell`、`systemPrompt`、`shellEnv` 和 `workingDirectory` 服务就绪后，插件注册 `bash` 工具。
 
 ### 最小配置
 
@@ -54,7 +54,7 @@ kind: "package-reference"
 
 ### 运行命令
 
-工具执行 `bash -c <command>` 并返回合并后的输出。命令每次调用都运行在全新 shell 中，因此状态从不保留——请传 `workdir` 而不是 `cd`。非零退出以 `[exit code: N]` 报告给 agent 解读，而不是作为工具错误抛出。主动语态的 `description`（5–10 个词）在 UI 中标注该调用；schema 将它列在 `command` 前并要求模型先输出它，但不强制 JSON 成员顺序。`timeoutMs` 覆盖执行器的默认值与上限。超出执行器流上限的输出会被截断为尾部，完整输出保存到 spill 文件并报告其路径。工具描述要求 agent 在任何删除或移动前校验解析后的绝对目标路径，并用 `${VAR:?}` 保护此类路径中的变量。
+本地执行器在 OpenHarmony 上运行 `/usr/bin/zsh -f -c <command>`，在其他 POSIX 系统上运行 `bash -c <command>`。每次调用使用全新的 shell，请传 `workdir` 而不是 `cd`。非零退出以 `[exit code: N]` 报告，不视为工具错误。主动语态的 `description`（5–10 个词）在 UI 中标注该调用；schema 要求模型在 `command` 前输出它，但不强制 JSON 成员顺序。`timeoutMs` 在上限内覆盖执行器的默认值。长输出保留尾部，并在可用时附上溢出文件路径。工具要求 agent 在删除或移动前校验绝对目标路径，并用 `${VAR:?}` 保护路径中的变量。
 
 <a id="running-long-commands-in-the-background"></a>
 ### 后台运行长时间命令
@@ -183,7 +183,7 @@ Check the [exit code: N] marker on every bash result; investigate failures befor
 
 #### 模型看到什么
 
-模型会看到生成的 [`bash` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-bash)。仅当本生产方启用 `run_in_background` 且组合中有 job 注册表时，该字段才会出现；仅当已挂载执行器声明支持沙箱时，`sandbox_permissions` 和 `justification` 才会出现；理由字段提示模型使用用户当前提问的语言。按 agent 作用域限制工具可以移除该 agent 的定义。
+模型会看到 [`bash` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-bash)。执行器报告 zsh 时，描述会提示“Use zsh syntax locally; remote execution hosts use `bash -c`.”。仅当启用 `run_in_background` 且组合中有 job 注册表时，该字段才会出现；仅当执行器声明支持沙箱时，`sandbox_permissions` 和 `justification` 才会出现。理由需使用用户当前提问的语言。按 agent 作用域限制工具可以移除该 agent 的定义。
 
 #### Token 影响
 

@@ -11,4 +11,6 @@ The stable Node-API v8 addon is built once per platform/libc and exercised by CI
 
 Landlock additionally requires an enforcing Linux kernel. The functional probe determines full, partial, or unusable enforcement; kernel version alone is not an availability guarantee.
 
+The [local HarmonyOS ARM64 build](../README.md#support) runs on `openharmony-arm64` and ships its signed addon in the entry package outside this npm matrix. It has no Landlock executable.
+
 Windows has neither a Landlock launcher nor this POSIX addon. The Harness retains its existing Windows semaphore implementation. Other CPU/OS combinations have no published platform package: Landlock probes unusable, and flock acquisition rejects. New platform support requires a native builder and installed-artifact verification.

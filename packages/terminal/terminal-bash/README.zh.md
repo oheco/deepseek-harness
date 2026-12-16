@@ -1,5 +1,5 @@
 ---
-description: "持久终端会话的随产品交付的 shell 后端：在共享沙箱策略下启动交互式 bash 或 pwsh，带就绪检测与有界逐行输出。"
+description: "持久终端会话的 shell 后端：在共享沙箱策略下启动交互式 bash、zsh 或 pwsh，带就绪检测与有界逐行输出。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-terminal-bash` 在部署的沙箱策略下启动持久交互式 shell：会话跨工具调用存活，检测 shell 何时可以接收输入，并保留有界的逐行输出供读取。它提供 `shell` 后端类型，并通过 `shellDialect` 设置在 POSIX 上支持 bash、在 Windows 上支持 pwsh。通过已挂载的子进程提供方，同一个后端既可以与本地执行世界组合，也可以与远程执行世界组合。全屏终端应用不在其逐行约定的范围内。
+`dsh-terminal-bash` 在部署的沙箱策略下启动持久交互式 shell：会话跨工具调用存活，检测 shell 何时可以接收输入，并保留有界的逐行输出供读取。`shell` 后端在 POSIX 上支持 bash 和 zsh，在 Windows 上支持 pwsh。已挂载的子进程提供方决定 shell 在哪里运行。全屏终端应用不在其逐行约定的范围内。
 
 ## 目录
 
@@ -53,7 +53,7 @@ kind: "package-reference"
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `backendType` | `shell` | 注册到 `ctx.terminals` 的后端类型 |
-| `shellDialect` | `bash` | 交互式 shell 栈：`bash` 或 `pwsh` |
+| `shellDialect` | OpenHarmony 未指定自定义路径时为 `zsh`，其他情况为 `bash` | 交互语法：`bash`、`zsh` 或 `pwsh` |
 | `shellPath` / `shellArgs` | 按方言 | shell 可执行文件与参数；为空时选择方言默认值 |
 | `maxReadBytes` | `262144` | 一次读取或一次结算发送返回的最大 UTF-8 字节数 |
 | `timeoutMs` | `30000` | 一次发送等待的绝对上限 |
@@ -63,7 +63,9 @@ kind: "package-reference"
 
 ### shell 方言与就绪
 
-两种方言暴露相同的就绪约定，因此消费方与方言无关。当 shell 再次就绪时发送即结算：受控提示符被验证之后、前台进程组被证明在等待 stdin（Linux）之后、输出静默（`inferred_idle`）之后，或到达绝对 `timeoutMs`。若提示符标记已到达而其可打印尾部尚未到达，send 会在 `idleSilenceMs + handoffGraceMs` 之外继续等待 `promptTailGraceMs`，因为标记与尾部由同一次提示符渲染写出。`inferred_idle` 或 `timeout` 结果并不证明前台命令已退出。
+提供方报告的平台为 `openharmony` 时，默认使用 `/usr/bin/zsh -f -i`，不读取用户启动文件。显式指定的方言优先。使用自定义 zsh 路径时，请设置 `shellDialect: zsh`；未报告平台的提供方仍默认使用 Bash。
+
+发送会在验证提示符、确认前台正在等待 stdin（Linux）、输出静默（`inferred_idle`）或达到绝对 `timeoutMs` 后结算。标记已到达但可打印尾部尚未到达时，`promptTailGraceMs` 会在 `idleSilenceMs + handoffGraceMs` 之外延长等待。`inferred_idle` 和 `timeout` 均不能证明命令已退出。
 
 ### 沙箱与安全运行
 
@@ -85,7 +87,7 @@ shell 在整个生命周期内运行在有效的沙箱边界之下。当所有�
 
 ### 设计理念
 
-一个后端服务两种方言：bash 与 pwsh 共享同一套会话机制——清理器、有界缓冲区、就绪轮询、取消与关闭——只在 argv、环境与提示符安装方式上不同。bash 通过 `PS1` 加 `PROMPT_COMMAND` 接收私有标记。pwsh 会写入提示符函数、固定 UTF-8 控制台编码，并只在后端报告 `stdin_read` 后发布启动；回显的设置文本不能发布 shell。一个不保留 scrollback 的 `@xterm/headless` 实例会消费原始 PTY 数据，并通过同一句柄返回终端协议响应；逐行 sanitizer 仍是唯一输出投影。
+各方言共享清理器、有界缓冲区、就绪轮询、取消与关闭机制。Bash 使用 `PS1` 和 `PROMPT_COMMAND`。zsh 禁用历史展开和提示符补位，通过 `precmd` 钩子在每次显示提示符前发出 OSC 133 标记并恢复 `dsh> `。启动时必须收到带标记的完整 zsh 提示符，初始化命令的回显不算就绪。pwsh 安装提示符函数、固定 UTF-8 控制台编码，并等待 `stdin_read`。不保留 scrollback 的 `@xterm/headless` 实例负责终端协议响应；返回文本由逐行清理器生成。
 
 Scrollback 和尚未读取的发送输出保留独立拥有的字符串，并增量维护字节数与换行符数，因此清理后的切片不会保留已丢弃的控制序列。追加与淘汰文本的摊还耗时与输入文本量成正比；读取时才拼接保留的分片。保留策略维持码点边界，并将末尾换行符之后的空行计入行数。
 
@@ -165,7 +167,7 @@ Scrollback 和尚未读取的发送输出保留独立拥有的字符串，并增
 这些限制说明后端何时不合适或需要特别的运维注意。它们是当前包约束，不是通用 shell 对比或任务积压。
 
 - **仅逐行输出**——headless xterm 只为终端协议响应维护控制序列状态。返回输出仍按行规范化；不支持全屏备用缓冲区交互。
-- **没有精确档时，就绪是启发式的**——精确 stdin 等待检测取决于已挂载的子进程提供方；无法证明该状态的提供方（macOS、Windows）按提示符标记与静默／超时就绪结算。
+- **没有精确 stdin 探测时的就绪判定**——OpenHarmony、macOS 和 Windows 上的提供方依靠提示符标记、静默和超时判定发送结果。替换当前 shell 的 zsh 不继承 `precmd` 钩子。
 - **受限沙箱中的 pwsh 引导**——提示符函数与 UTF-8 编码固定操作通过 `[Console]::` 写入，Windows ACL 沙箱的只读模式可能拒绝。若因此无法获得标记就绪状态，启动会在 `timeoutMs` 到期时拒绝，而不会发布不完整的 shell。
 - **清理保证属于提供方**——进程树清理是 `SubprocessTerminalHandle` 的约定，而不是此后端的。
 - **会话不随进程退出存活**——harness 重启会销毁所有会话。

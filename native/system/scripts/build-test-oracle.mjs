@@ -5,12 +5,16 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-if (process.platform !== 'linux' && process.platform !== 'darwin') {
+const openHarmony = `${process.platform}-${process.arch}` === 'openharmony-arm64';
+if (process.platform !== 'linux' && process.platform !== 'darwin' && !openHarmony) {
   throw new Error('The flock oracle is a POSIX test fixture');
 }
 const variants = process.platform === 'linux' ? ['glibc', 'musl'] : [''];
 for (const variant of variants) {
-  const compiler = variant === 'musl' ? 'musl-gcc' : 'cc';
+  let compiler = variant === 'musl' ? 'musl-gcc' : 'cc';
+  if (openHarmony) {
+    compiler = path.resolve(path.dirname(process.execPath), '../lib/node_modules/npm/node_modules/node-gyp/ohos/clang');
+  }
   const output = path.join(root, 'test/bin', variant, 'flock-oracle');
   fs.mkdirSync(path.dirname(output), { recursive: true });
   const args = ['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror'];

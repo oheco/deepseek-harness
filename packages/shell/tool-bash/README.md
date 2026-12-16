@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-tool-bash` runs Bash commands and returns stdout, stderr, and exit markers. Each call uses a fresh shell; cwd, variables, and functions do not persist. With a job registry composed, every command is a job from its start: `run_in_background` returns the id at once, a foreground command that outlives its timeout returns the same id, and `job_output`/`job_kill` collect and stop it. Commands receive the managed `DSH_*` environment; sandbox denials can be retried once with wider `sandbox_permissions`, a `justification`, and user approval. Nonzero exits are results for the agent to interpret. Mount an executor such as `dsh-bash-local` or `dsh-bash-sandbox` with `dsh-shell-env`.
+The `bash` tool runs a command in a fresh shell and returns stdout, stderr, and exit markers. Use zsh syntax on OpenHarmony and Bash syntax on other POSIX systems. With a job registry, `run_in_background` returns a job id immediately; a foreground command that outlives its timeout returns the same id. Use `job_output` and `job_kill` to collect and stop jobs. Local commands receive the managed `DSH_*` environment. A wider sandbox mode requires justification and user approval. Nonzero exits are results for the agent to interpret.
 
 ## Table of Contents
 
@@ -27,7 +27,7 @@ English | [中文](README.zh.md)
 
 New commands start in the Session's current working directory. Relative `workdir` values resolve from that directory; per-call overrides and background jobs do not change it.
 
-Load this plugin in any composition where the agent should run bash commands: it registers the `bash` tool once an executor provider and the `dsh-shell-env` registry are mounted, and stays pending until the `tools`, `shell`, `systemPrompt`, and `shellEnv` services exist.
+Load this plugin to let the agent run shell commands. It registers the `bash` tool once the `tools`, `shell`, `systemPrompt`, `shellEnv`, and `workingDirectory` services exist.
 
 ### Minimal configuration
 
@@ -54,7 +54,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Running a command
 
-The tool executes `bash -c <command>` and returns the combined output. Commands run in a fresh shell every call, so state never persists — pass `workdir` instead of `cd`. A non-zero exit is reported as `[exit code: N]` for the agent to interpret, not surfaced as a tool error. A `description` in active voice (5–10 words) labels the call in the UI; the schema lists it before `command` and asks the model to emit it first, without enforcing JSON member order. `timeoutMs` overrides the executor's default and cap. Output beyond the executor's stream caps is truncated to its tail, with the full output saved to a spill file whose path is reported. The description tells the agent to verify the resolved absolute target path before any delete or move and to guard variables in such paths with `${VAR:?}`.
+The local executor runs `/usr/bin/zsh -f -c <command>` on OpenHarmony and `bash -c <command>` on other POSIX systems. Each call starts fresh, so pass `workdir` instead of `cd`. A nonzero exit is reported as `[exit code: N]`, not a tool error. A `description` in active voice (5–10 words) labels the call in the UI; the schema asks the model to emit it before `command` without enforcing JSON member order. `timeoutMs` overrides the executor's default up to its cap. Long output keeps the tail and includes a spill path when available. The tool asks the agent to check absolute targets before deletion or moves and guard variables in paths with `${VAR:?}`.
 
 <a id="running-long-commands-in-the-background"></a>
 ### Running long commands in the background
@@ -183,7 +183,7 @@ Prefix-stable while the registration scope and prompt text are unchanged. Plugin
 
 #### What the model sees
 
-The model sees the generated [`bash` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-bash). `run_in_background` appears only when this producer enables it and a job registry is composed; `sandbox_permissions` and `justification` appear only when the mounted executor advertises sandboxing; the justification asks the model to use the language of the current user request. Agent-scoped tool restrictions can remove the definition for that agent.
+The model sees the [`bash` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-bash). When the executor reports zsh, the description says “Use zsh syntax locally; remote execution hosts use `bash -c`.” `run_in_background` appears only when enabled with a job registry; `sandbox_permissions` and `justification` appear only when the executor advertises sandboxing. The justification uses the language of the current user request. Agent-scoped restrictions can remove the definition for that agent.
 
 #### Token effect
 

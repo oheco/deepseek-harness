@@ -7,6 +7,7 @@ import { clientBundle } from '../tsdown.client.ts'
 const require = createRequire(import.meta.url)
 const workerSpecifier = 'pdfjs-dist/build/pdf.worker.min.mjs?raw'
 const workerModule = '\0dsh-pdf-worker.mjs'
+const arkWeb = String(process.platform) === 'openharmony'
 
 /** FortuneSheet omits its repository license from the npm payload. */
 function excelLicenseBanner(): string {
@@ -49,15 +50,17 @@ function pdfAssets(): string {
   )])))
 }
 
-/** The dynamic client factory has no module URL from which to resolve a Worker file. */
-const pdfWorker: NonNullable<UserConfig['plugins']> = [{
-  name: 'dsh-pdf-worker-source',
+/** ArkWeb needs PDF.js's collection polyfills in both the page and the separate Worker realm. */
+const pdfRuntime: NonNullable<UserConfig['plugins']> = [{
+  name: 'dsh-pdf-runtime',
   resolveId(source) {
+    if (arkWeb && source === 'pdfjs-dist') return require.resolve('pdfjs-dist/legacy/build/pdf.mjs')
+    if (arkWeb && source === 'pdfjs-dist/web/pdf_viewer.mjs') return require.resolve('pdfjs-dist/legacy/web/pdf_viewer.mjs')
     return source === workerSpecifier ? workerModule : null
   },
   load(id) {
     if (id !== workerModule) return null
-    const path = require.resolve('pdfjs-dist/build/pdf.worker.min.mjs')
+    const path = require.resolve(arkWeb ? 'pdfjs-dist/legacy/build/pdf.worker.min.mjs' : 'pdfjs-dist/build/pdf.worker.min.mjs')
     this.addWatchFile(path)
     return `export default ${JSON.stringify(readFileSync(path, 'utf8'))};`
   },
@@ -214,7 +217,7 @@ export default (options: Parameters<ReturnType<typeof clientBundle>>[0]): UserCo
         ...config.inputOptions,
         resolve: { ...config.inputOptions?.resolve, mainFields: ['browser', 'module', 'main'], aliasFields: [['browser']] },
       },
-      plugins: [config.plugins, sourcePreview(config, (banner) => { sourceLicenses = banner }), pdfWorker, excelWorker],
+      plugins: [config.plugins, sourcePreview(config, (banner) => { sourceLicenses = banner }), pdfRuntime, excelWorker],
       define: { ...config.define, __DSH_PDFJS_ASSETS__: pdfAssets() },
     } : config,
   )

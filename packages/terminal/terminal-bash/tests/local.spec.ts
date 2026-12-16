@@ -21,6 +21,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 
 const roots: string[] = []
 const contexts: Context[] = []
+const openHarmony = String(process.platform) === 'openharmony'
 
 afterEach(async () => {
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
@@ -56,7 +57,7 @@ async function stubAgent(ctx: Context, rawId: string): Promise<Agent> {
 async function harness(
   mode: 'danger-full-access' | 'workspace-write',
   timing: { idleSilenceMs?: number; handoffGraceMs?: number; timeoutMs?: number } = {},
-  dialect: 'bash' | 'pwsh' = 'bash',
+  dialect?: 'bash' | 'pwsh',
 ) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-pty-local-'))
   roots.push(root)
@@ -72,7 +73,7 @@ async function harness(
   await ctx.plugin(SandboxPolicyService, { mode, workspaceRoot: root })
   await ctx.plugin(LocalSubprocessRuntime)
   const fiber = await ctx.plugin(ptyLocal, {
-    shellDialect: dialect,
+    ...dialect === undefined ? {} : { shellDialect: dialect },
     pollIntervalMs: 10,
     exactProbeAfterMs: 20,
     idleSilenceMs: timing.idleSilenceMs ?? 250,
@@ -117,12 +118,13 @@ function processIsRunning(pid: number): boolean {
   } catch (_missingProcess) {
     return false
   }
-  if (process.platform !== 'linux') return true
+  if (process.platform !== 'linux' && !openHarmony) return true
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
     const state = stat.slice(stat.lastIndexOf(')') + 2).split(/\s+/, 1)[0]
     return !/^[ZXx]$/.test(state ?? '')
-  } catch (_unreadableProcEntry) {
+  } catch (error) {
+    if (openHarmony && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     return false
   }
 }
@@ -138,9 +140,22 @@ function canReadLinuxProcessSyscall(pid: number): boolean {
   }
 }
 
-// The real-shell suite drives a POSIX bash over the actual node-pty terminal;
-// Windows has no bash, and its pwsh counterpart lives in the describe below.
+// Use the provider's default interactive POSIX shell over the actual node-pty terminal.
 describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => {
+  it.runIf(openHarmony)('settles zsh commands on controlled prompt markers without history expansion', async () => {
+    const { ctx, agent } = await harness('danger-full-access', { idleSilenceMs: 10_000, timeoutMs: 5_000 })
+    expect(ctx.terminals.shellDialect('shell')).toBe('zsh')
+    const { sessionId, motd } = await ctx.terminals.spawn(agent, { type: 'shell' })
+    expect(motd).toBe('dsh> ')
+    const result = await ctx.terminals.startSend(agent, sessionId, {
+      text: 'print -r -- "zsh=$ZSH_VERSION rcs=$options[rcs] arg=!! 中文"; false', submit: true,
+    }).done
+    expect(result.waitReason).toBe('stdin_read')
+    expect(result.viewport).toMatch(/zsh=\d+\.\d+.* rcs=off arg=!! 中文\ndsh> $/)
+    expect(result.viewport).not.toContain('133;D;')
+    await ctx.terminals.kill(agent, sessionId)
+  })
+
   it('persists cwd and environment across sends, scrubs secrets, and closes', async () => {
     const previous = process.env.DSH_TEST_SECRET
     process.env.DSH_TEST_SECRET = 'must-not-leak'
@@ -217,7 +232,7 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
     const { ctx, root, agent, fiber, sandbox } = await harness('workspace-write')
     const created = await ctx.terminals.spawn(agent, { type: 'shell' })
     expect(sandbox.calls).toEqual([{
-      argv: ['/bin/bash', '--noprofile', '--norc', '-i'],
+      argv: openHarmony ? ['/usr/bin/zsh', '-f', '-i'] : ['/bin/bash', '--noprofile', '--norc', '-i'],
       policy: { mode: 'workspace-write', workspaceRoot: root, sessionId: 'agent-workspace-write' },
     }])
     await fiber.dispose()
@@ -245,7 +260,7 @@ describe.skipIf(process.platform === 'win32')('terminal-bash real shell', () => 
     const pid = Number(child)
     expect(processIsRunning(pid)).toBe(true)
     await ctx.terminals.kill(agent, created.sessionId)
-    // Linux can retain a stopped descendant as a zombie until its parent reaps it.
+    // A stopped descendant can remain in procfs as a zombie until its parent reaps it.
     expect(processIsRunning(pid)).toBe(false)
   }, 10_000)
 

@@ -12,4 +12,6 @@ kind: "package-library"
 
 可选操作系统/CPU 平台包携带二进制。它们的 `~x.y.z` 依赖范围允许同一次版本内的后续补丁版本。Linux 包含 `bin/landlock-run` 和分别用于两种 libc 的 `bin/glibc/system.node` / `bin/musl/system.node`；macOS 包含 `bin/system.node`。flock 绑定缺失或无法加载时，锁获取请求会被拒绝，不在安装时编译。Landlock 仍是遵循既有失败关闭协议的独立可执行文件；不支持的内核或平台探测结果为不可用。
 
+在鸿蒙 ARM64 上，`./flock` 加载本入口包内已签名的 `bin/openharmony-arm64/system.node`。该入口的 `renameNoReplace(source, target)` 在同一文件系统内使用带 `RENAME_NOREPLACE` 的 `renameat2`。目标已存在时（包括悬空符号链接），请求以 `EEXIST` 拒绝。路径内嵌 NUL、平台不支持、addon 缺失或不兼容时，均拒绝重命名，不执行回退操作。
+
 两个 C 源文件随包分发以供审计。参见工作区[架构](../../docs/architecture.md)、[支持矩阵](../../docs/support-matrix.md)和 [CLI 约定](../../docs/cli-contract.md)。

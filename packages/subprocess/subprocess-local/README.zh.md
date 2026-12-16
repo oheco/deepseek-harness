@@ -29,7 +29,7 @@ kind: "package-reference"
 
 ### 挂载提供方
 
-在与消费方相同的组合中加载本提供方。它没有任何配置字段：每项选择都随 spawn 请求到达，因此随部署变化的决策留在调用方的配置里。 `terminalEnvironment()` 在 POSIX 读取非空的 `SHELL`，缺失时使用账户登录 shell；在 Windows 读取非空的 `ComSpec`。空值会被省略，由消费者选择平台回退。
+在与消费方相同的组合中加载本提供方。它没有任何配置字段：每项选择都随 spawn 请求到达，因此随部署变化的决策留在调用方的配置里。`executionPlatform` 报告本机的 Node 平台名。`terminalEnvironment()` 在 POSIX 读取非空的 `SHELL`，缺失时使用账户登录 shell；在 Windows 读取非空的 `ComSpec`。如果两种 POSIX shell 来源都为空，OpenHarmony 使用 `/usr/bin/zsh`。其他宿主省略空默认值，由消费方选择回退方案。
 
 ```yaml
 - name: '@deepseek-ai/dsh-subprocess-local'
@@ -54,6 +54,8 @@ Windows 普通子进程通过 `windowsHide` 启动私有 Job runner，并为原�
 
 <a id="running-terminal-sessions"></a>
 ### 运行终端会话
+
+OpenHarmony 使用独立进程组管理普通命令，通过 `/proc` 观察终端会话。提供方通过 `koffi` 在 `node-pty` 主端调用 `tcgetpgrp`。缺少主端描述符或无法核实前台进程组时，不向前台组发信号。提供方无法确认进程正在等待输入，因此 `inputWaiting` 为 false。进程表扫描不完整时，不能据此判定空闲。
 
 `spawnTerminal` 分配真实 PTY 并桥接 UTF-8 文本；你可以检查当前前台进程组并向其发送信号，还可以等待一次 `terminate()` 操作。在受支持的 Linux 宿主上，原始终端 argv 直接在 user-systemd scope 内运行；node-pty PID、会话 leader、控制终端、前台 `inputWaiting` 与就绪状态保持不变，而 scope 会拥有已重新设定父进程或调用 `setsid` 的后代。在 fallback 宿主上，清理会保留根进程树和可观察会话中的精确身份，但无法重新发现每个已经逃逸的后代。Linux 的精确输入等待要求前台线程的 fd 0 标识 shell 的控制终端，且线程当前的 syscall 正在等待该 fd；如果内核拒绝 syscall 探测，上层 PTY 后端会改用空闲推断。在 Windows 上，SIGINT 以 Ctrl-C 输入写入投递，SIGTSTP 与 SIGHUP 不受支持，拆卸会通过进程表验证 shell 已终止，因为被外部终止的 shell 可能永远不会触发 PTY 退出通知。
 

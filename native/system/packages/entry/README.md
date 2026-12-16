@@ -12,4 +12,6 @@ The lock operation attempts `LOCK_EX | LOCK_NB` asynchronously. Keep the caller-
 
 Optional OS/CPU platform packages carry the binaries. Their `~x.y.z` dependency ranges allow later patches within the same minor version. Linux has `bin/landlock-run` and separate `bin/glibc/system.node` / `bin/musl/system.node`; macOS has `bin/system.node`. Missing or unloadable flock bindings reject acquisition, without installation-time compilation. Landlock remains a separate executable with its existing fail-closed protocol; unsupported kernels/platforms probe unusable.
 
+On HarmonyOS ARM64, `./flock` loads the signed `bin/openharmony-arm64/system.node` inside this entry package. Its `renameNoReplace(source, target)` uses `renameat2` with `RENAME_NOREPLACE` on the same filesystem. An existing target, including a dangling symlink, rejects with `EEXIST`. Embedded NULs, other platforms and missing or incompatible addons reject without a fallback.
+
 The two C sources ship for auditability. See the workspace [architecture](../../docs/architecture.md), [support matrix](../../docs/support-matrix.md), and [CLI contract](../../docs/cli-contract.md).

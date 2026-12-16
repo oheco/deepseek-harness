@@ -55,6 +55,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 const AUTO = '@deepseek-ai/dsh-host-directory-picker-auto'
 const NATIVE = '@deepseek-ai/dsh-host-directory-picker-native'
 const BROWSE = '@deepseek-ai/dsh-host-directory-picker-browse'
+// Even an attended terminal has no OS picker on platforms without a native adapter.
+const supportsNative = ['linux', 'darwin', 'win32'].includes(process.platform)
+const attended = supportsNative ? NATIVE : BROWSE
+const attendedKind = supportsNative ? 'native' : 'browse'
 
 /**
  * This machine's first non-internal IPv4 address that really accepts a listen.
@@ -122,7 +126,7 @@ async function loadComposition(
   context.loader.internal = {
     version: 'v2',
     async import(specifier: string) {
-      if (specifier === NATIVE && backendImportFailures > 0) {
+      if (specifier === attended && backendImportFailures > 0) {
         backendImportFailures--
         throw new Error(`backend import failed: ${specifier}`)
       }
@@ -177,7 +181,7 @@ function stubAttendedHost(): void {
 }
 
 describe('real Loader composition', () => {
-  it.each(['project-env', 'user-env'] as const)('keeps the native backend with materialized SSH markers from %s', async (source) => {
+  it.each(['project-env', 'user-env'] as const)('keeps the attended backend with materialized SSH markers from %s', async (source) => {
     stubAttendedHost()
     vi.stubEnv('SSH_CONNECTION', 'stale-connection')
     vi.stubEnv('SSH_TTY', '/dev/pts/stale')
@@ -185,13 +189,13 @@ describe('real Loader composition', () => {
       { source, values: { SSH_CONNECTION: 'stale-connection', SSH_TTY: '/dev/pts/stale' } },
     ])
     const { ctx } = await loadComposition('127.0.0.1', { launchEnvironment })
-    expect(ctx.get('directoryPicker')?.capability().kind).toBe('native')
+    expect(ctx.get('directoryPicker')?.capability().kind).toBe(attendedKind)
   })
 
   // The 60s budget covers this file's static imports (webserver plus both
   // backend node halves through tsx), which dominate on cold caches; the
   // Loader itself resolves nothing here — `loader.internal` is a module map.
-  it('mounts the native backend for an attended loopback host and unmounts it on disposal', { timeout: 60_000 }, async () => {
+  it('mounts the platform backend for an attended loopback host and unmounts it on disposal', { timeout: 60_000 }, async () => {
     stubAttendedHost()
     const { ctx, configPath } = await loadComposition('127.0.0.1')
 
@@ -199,24 +203,24 @@ describe('real Loader composition', () => {
       .filter(entry => entry.fiber === undefined && !entry.disabled)
       .map(entry => entry.options.name)
     expect(unloaded).toEqual([])
-    expect(entryNames(ctx)).toContain(NATIVE)
-    expect(entryNames(ctx)).not.toContain(BROWSE)
+    expect(entryNames(ctx)).toContain(attended)
+    expect(entryNames(ctx)).not.toContain(supportsNative ? BROWSE : NATIVE)
     const picker = ctx.get('directoryPicker') as DirectoryPicker
-    expect(picker.capability().kind).toBe('native')
+    expect(picker.capability().kind).toBe(attendedKind)
     // Every rendered page is told which interaction this boot mounted, without
     // a browser request and independently of any client surface entry.
     expect(indexInjections(ctx)).toEqual([
-      { kind: 'global', name: '__DSH_DIRECTORY_PICKER_BACKEND__', value: { kind: 'native' } },
+      { kind: 'global', name: '__DSH_DIRECTORY_PICKER_BACKEND__', value: { kind: attendedKind } },
     ])
     // The mounted row lives in the Loader's in-memory root tree only — the
     // booted config file must never gain the resolved backend row.
-    expect(await readFile(configPath, 'utf8')).not.toContain(NATIVE)
+    expect(await readFile(configPath, 'utf8')).not.toContain(attended)
 
     // HMR safety: disposing the chooser's fiber removes the entry it created,
     // and the disposer joins the backend's teardown — the service is gone the
     // moment dispose() settles, with no further loader await.
     const autoEntry = [...ctx.loader.entries()].find(entry => entry.options.name === AUTO)!
-    const backendEntry = [...ctx.loader.entries()].find(entry => entry.options.name === NATIVE)!
+    const backendEntry = [...ctx.loader.entries()].find(entry => entry.options.name === attended)!
     const cleanupStarted = Promise.withResolvers<undefined>()
     const releaseCleanup = Promise.withResolvers<undefined>()
     onTestFinished(() => { releaseCleanup.resolve(undefined) })
@@ -231,7 +235,7 @@ describe('real Loader composition', () => {
     expect(disposed).toBe(false)
     releaseCleanup.resolve(undefined)
     await disposal
-    expect(entryNames(ctx)).not.toContain(NATIVE)
+    expect(entryNames(ctx)).not.toContain(attended)
     expect(ctx.get('directoryPicker')).toBeUndefined()
     expect(indexInjections(ctx)).toEqual([])
     // Self-disposing an include-tree entry persists `disabled: true` (loader
@@ -241,7 +245,7 @@ describe('real Loader composition', () => {
     // Include journal, so this assertion does not depend on write timing.
     await includeTree(ctx).stop()
     expect(await readFile(configPath, 'utf8')).toContain('disabled: true')
-    expect(await readFile(configPath, 'utf8')).not.toContain(NATIVE)
+    expect(await readFile(configPath, 'utf8')).not.toContain(attended)
   })
 
   it.each([
@@ -280,7 +284,7 @@ describe('real Loader composition', () => {
     // fiber. Setup owns the entry it created until it returns its disposer, so
     // the failure must remove that entry: leaving it would make a retry
     // collide with the directoryPicker registration this backend never made.
-    expect(entryNames(ctx)).not.toContain(NATIVE)
+    expect(entryNames(ctx)).not.toContain(attended)
     expect(ctx.get('directoryPicker')).toBeUndefined()
     expect(indexInjections(ctx)).toEqual([])
 
@@ -291,10 +295,10 @@ describe('real Loader composition', () => {
     delete chooser.fiber
     await chooser.refresh()
     await chooser.fiber!.await()
-    expect(entryNames(ctx)).toContain(NATIVE)
-    expect(ctx.get('directoryPicker')?.capability().kind).toBe('native')
+    expect(entryNames(ctx)).toContain(attended)
+    expect(ctx.get('directoryPicker')?.capability().kind).toBe(attendedKind)
     expect(indexInjections(ctx)).toEqual([
-      { kind: 'global', name: '__DSH_DIRECTORY_PICKER_BACKEND__', value: { kind: 'native' } },
+      { kind: 'global', name: '__DSH_DIRECTORY_PICKER_BACKEND__', value: { kind: attendedKind } },
     ])
   })
 
@@ -302,12 +306,12 @@ describe('real Loader composition', () => {
     stubAttendedHost()
     const { ctx, configPath } = await loadComposition('127.0.0.1')
 
-    const backendEntry = [...ctx.loader.entries()].find(entry => entry.options.name === NATIVE)!
+    const backendEntry = [...ctx.loader.entries()].find(entry => entry.options.name === attended)!
     ctx.loader.remove(backendEntry.id)
     const autoEntry = [...ctx.loader.entries()].find(entry => entry.options.name === AUTO)!
     renameControl.remainingFailures = 1
     await expect(autoEntry.fiber!.dispose()).resolves.not.toThrow()
-    expect(entryNames(ctx)).not.toContain(NATIVE)
+    expect(entryNames(ctx)).not.toContain(attended)
     // Same self-dispose persistence as above: drain the Include journal
     // deterministically before asserting the persisted row.
     await includeTree(ctx).stop()

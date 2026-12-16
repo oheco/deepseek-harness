@@ -586,7 +586,7 @@ describe('JSONL immutable generation publication', () => {
       ...identical,
       verifyCurrentFile: async (path, compression, expectedId, expectedEventCount) => {
         const verified = await verifyJsonlCurrentGeneration(path, compression, expectedId, expectedEventCount)
-        if (path !== identical.currentPath) await link(path, identical.currentPath)
+        if (path !== identical.currentPath) await writeFile(identical.currentPath, await readFile(path), { flag: 'wx' })
         return verified
       },
     })
@@ -1228,7 +1228,8 @@ describe('JSONL immutable generation publication', () => {
     },
   )
 
-  it('accepts an identical regular hardlink target', async () => {
+  // OpenHarmony denies hard links even inside the app's private directory.
+  it.skipIf(String(process.platform) === 'openharmony')('accepts an identical regular hardlink target', async () => {
     const root = await tempRoot()
     const request = options(root)
     const expected = join(root, 'expected.jsonl')
@@ -1351,7 +1352,7 @@ describe('JSONL immutable generation publication', () => {
     const failure = await ensureWithOverrides(request, {
       platform: 'darwin',
       fs: posixSimulationFs({
-        link: async () => { throw fsError('EEXIST') },
+        publishNew: async () => { throw fsError('EEXIST') },
         readdir: async () => [`session.V${SESSION_FORMAT_VERSION}.jsonl`],
       }),
     }).then(() => undefined, (error: unknown) => error)
@@ -1368,7 +1369,7 @@ describe('JSONL immutable generation publication', () => {
 
     await expect(ensureWithOverrides(request, {
       platform: 'darwin',
-      fs: posixSimulationFs({ link: async () => { throw fsError('EEXIST') } }),
+      fs: posixSimulationFs({ publishNew: async () => { throw fsError('EEXIST') } }),
     })).rejects.toMatchObject({ code: 'ENOENT', path: request.currentPath })
   })
 
@@ -1494,7 +1495,7 @@ describe('JSONL immutable generation publication', () => {
       {
         platform: 'darwin',
         fs: posixSimulationFs({
-          link: async () => { throw publication },
+          publishNew: async () => { throw publication },
           rm: removeFile,
         }),
       },
@@ -1573,6 +1574,26 @@ describe('JSONL immutable generation publication', () => {
     },
   )
 
+  it('syncs a moved POSIX generation without cleaning the consumed staging name', async () => {
+    const root = await tempRoot()
+    const request = options(root)
+    const source = line(header(0)) + line(event0)
+    await writeFile(request.sourcePath, source)
+    const remove = vi.fn(async () => {})
+    const openFile = vi.fn(openWithPosixDirectorySync)
+    await ensureWithOverrides(request, {
+      platform: 'darwin',
+      fs: { open: openFile, rm: remove, publishNew: async (from, to) => {
+        await rename(from, to)
+        return 'moved'
+      } },
+    })
+    expect(openFile).toHaveBeenCalledWith(root, 'r')
+    expect(remove).not.toHaveBeenCalled()
+    expect(await readFile(request.sourcePath, 'utf8')).toBe(source)
+    expect(await readFile(request.currentPath, 'utf8')).toBe(line(header(SESSION_FORMAT_VERSION)) + line(event0))
+  })
+
   it('uses Windows write-through exclusive publication without replacing the source', async () => {
     const root = await tempRoot()
     const request = options(root)
@@ -1613,7 +1634,7 @@ describe('JSONL immutable generation publication', () => {
 
       await expect(ensureWithOverrides(request, platform === 'win32'
         ? { platform, publishNewWin32: async () => { throw failure } }
-        : { platform, fs: posixSimulationFs({ link: async () => { throw failure } }) }))
+        : { platform, fs: posixSimulationFs({ publishNew: async () => { throw failure } }) }))
         .rejects.toBe(failure)
       expect(await readdir(root)).toEqual(['session.jsonl'])
     }
@@ -1625,14 +1646,14 @@ describe('JSONL immutable generation publication', () => {
     await writeFile(request.sourcePath, line(header(0)) + line(event0))
     let raced = false
     const linkFile = async (existingPath: string, newPath: string) => {
-      await link(existingPath, newPath)
+      await writeFile(newPath, await readFile(existingPath), { flag: 'wx' })
       raced = true
       throw fsError('EEXIST')
     }
 
     await ensureWithOverrides(
       request,
-      { platform: 'darwin', fs: posixSimulationFs({ link: linkFile }) },
+      { platform: 'darwin', fs: posixSimulationFs({ publishNew: linkFile }) },
     )
 
     expect(raced).toBe(true)

@@ -44,8 +44,15 @@ function stagingFileName(path: string): string {
   return `${basename(path)}.tmp`
 }
 
+/** OpenHarmony can deny hard links even within the application's private storage. */
+async function publishNewFile(staged: string, target: string): Promise<void> {
+  if (String(process.platform) !== 'openharmony') return fs.link(staged, target)
+  const { renameNoReplace } = await import('@deepseek-ai/node-addon-system/flock')
+  return renameNoReplace(staged, target)
+}
+
 /**
- * Run one shared file operation on this machine. Win32 security-preserving replacement and this process's staging
+ * Run one shared file operation on this machine. Native publication hooks and this process's staging
  * names are the local defaults; `hooks` override them and supply test hooks.
  * @param request - the operation.
  * @param signal - cancels the operation at its checkpoints (`FS_ABORTED`).
@@ -60,7 +67,7 @@ export async function localFileOperation<R extends FileOperationRequest>(
     return await fileOperation(request, {
       fs, path, platform: process.platform, cwd: process.cwd(),
       hooks: {
-        tempDirName: stagingDirectoryName, tempName: stagingFileName,
+        tempDirName: stagingDirectoryName, tempName: stagingFileName, linkFile: publishNewFile,
         copyFileDacl: copyFileDaclWin32, replaceFile: replaceFileWin32, ...hooks,
       },
       ...signal === undefined ? {} : { signal },

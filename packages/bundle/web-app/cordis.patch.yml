@@ -222,7 +222,7 @@
       config:
         publicUrl: !!js ctx.webStartup.publicUrl
         surfaceContext: true
-        openBrowser: !!js ctx.webStartup.openBrowser
+        openBrowser: !!js process.platform !== 'openharmony' && ctx.webStartup.openBrowser
         printUrl: true
 
     # Model context for an agent that inspects or extends the harness serving

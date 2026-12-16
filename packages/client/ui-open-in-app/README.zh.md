@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-通过会话头部更多菜单或会话行、标题右键菜单中的**在应用中打开**打开会话目录。子菜单按 Host 顺序列出已安装且已本地化的应用，仅显示图标和名称，不标注默认应用。文件树、文档预览和交付控件也可通过原生应用打开文件或目录。可用性、图标和启动由 [`dsh-host-open-in-app`](../../host/open-in-app/README.zh.md) 提供；两个包应一起挂载。会话目录未知或没有符合条件的应用时，不显示在应用中打开。
+通过右键菜单、文件树或文档预览打开文件和文件夹。HarmonyOS App 可使用系统默认应用打开文件，也可显示文件所在的文件夹。Host 有桌面环境时，会话头部更多菜单或会话行、标题右键菜单中的**在应用中打开**会列出可打开会话目录的已安装应用。会话目录未知或没有符合条件的应用时，不显示在应用中打开。
 
 ## 目录
 
@@ -27,11 +27,13 @@ kind: "package-reference"
 
 紧凑分体控件在文档工具栏的 28px 控件行内保持 24px 高度，各分段最小宽度为 24px；带文字的大号变体保持标准控件几何。
 
-把本插件与 [`dsh-host-open-in-app`](../../host/open-in-app/README.zh.md) 并排挂载到 Web 组合；本行不接受配置。会话目录已知且至少有一个已安装、已本地化的目录应用时，显示在应用中打开子菜单。Host 通过 `desktopFiles.canOpen` 报告桌面可用时，[`ui-sidebar-documentpreview`](../ui-sidebar-documentpreview/README.zh.md) 的文档预览显示文件控件；删除本行会移除其全部控件与菜单贡献。
+把本插件与 [`dsh-host-open-in-app`](../../host/open-in-app/README.zh.md) 并排挂载到 Web 组合；本行不接受配置。会话目录已知且至少有一个已安装、已本地化的目录应用时，显示在应用中打开子菜单。Host 通过 `desktopFiles.canOpen` 报告桌面可用或本机 App 提供文件桥时，[`ui-sidebar-documentpreview`](../ui-sidebar-documentpreview/README.zh.md) 的文档预览显示文件控件。删除本行会移除其全部控件与菜单贡献。
+
+在 HarmonyOS App 的本机会话中，从原有文件右键菜单选择**使用默认应用打开**或**在文件夹显示**，也可以使用预览控件。目录和工作区菜单可显示选中的目录。只有这些原生操作才把动作和绝对路径交给 App，复制路径不会调用文件桥。App 使用系统默认应用，不列出应用列表。App 拒绝时显示失败提示，不改由 Host 重试。在 App 外打开 Web 页面时没有此文件桥，浏览器或 Electron 客户端沿用原有的 Host 行为。
 
 头部入口使用 [`ui-conversation`](../ui-conversation/README.zh.md) 持有的更多按钮，由 [`ui-context-menu`](../ui-context-menu/README.zh.md) 提供共享按钮行为。未挂载导出插件时，在应用中打开仍可通过该入口使用；本包提供菜单项，而不创建自己的头部按钮。
 
-### 预期行为
+### Host 桌面环境下的预期行为
 
 会话头部把**在应用中打开**放在下载之后、反馈之前的独立分隔组。会话行更多、行右键及标题右键菜单把它放在复制 Session ID 之后、归档之前。只有一个应用时仍保留子菜单。文件树与文档标题栏保留高 24px、圆角 9px 的纯图标分体按钮。这些按钮的悬停提示显示默认应用或定位动作，其菜单保留默认标记。所有应用图标加载失败时均使用原生打开图标。文件树按钮以所属组件传入的 `absolutePath` 为目标，并与会话菜单共享应用选择及启动占用状态。目录选择仅在启动成功后持久化到 `dsh.open-in-app.choice`；原选择不可用时回退到首个符合条件的应用。目录启动忙碌时，禁用子菜单父项和全部应用行。
 
@@ -58,6 +60,8 @@ kind: "package-reference"
 
 <details>
 <summary>实现内幕——点击展开</summary>
+
+[`LocalFiles`](src/client/local-files.ts) 在本机回环地址的顶层页面检查 App 提供的冻结对象 `window.ohecoDshFilesV1`。等待注入的菜单和预览在使用期间监听 `oheco-dsh-files-ready`，不依赖已缓存的桌面可用性和文件关联。文件和图片菜单使用 `workspaceFiles.stat` 返回的绝对路径，预览使用所属组件提供的文件元数据。文件树目录必须是目标会话的目录或其子目录。工作区行提供自身的目录。插件在用户激活期间调用 `open(action, path)`，不传应用 ID。
 
 [`session-open-with.ts`](src/client/session-open-with.ts) 为共享右键菜单包声明的 `session` 和 `sessionHeader` 目标共用一个解析器；其他贡献不会在这两种目标间扩散。文件树插槽通过所属组件的 `absolutePath` 使用 `OpenInAppAction`；会话头部没有独立打开按钮插槽。页面生命周期的 [`controller`](src/client/controller.ts) 持有可用性、持久化偏好与启动 POST 状态。菜单观察器和组件注入 hooks 读取同一组源。文档相对路由与载荷类型来自 Host 的浏览器安全子路径 `@deepseek-ai/dsh-host-open-in-app/shared`。适配器将原生操作及传输失败解析为具名结果；跳过的请求不播报。
 

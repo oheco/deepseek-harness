@@ -37,20 +37,24 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       }
       return actual.open(...args)
     },
-    link: async (source: string, target: string) => {
-      if (faults.op === 'link') {
-        if (faults.race) await actual.link(source, target)
-        throw faults.error
-      }
-      await actual.link(source, target)
-    },
   }
+})
+vi.mock('../src/publish.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/publish.ts')>()
+  return { publishNewFile: async (source: string, target: string) => {
+    if (faults.op !== 'link') return actual.publishNewFile(source, target)
+    if (faults.race) await actual.publishNewFile(source, target)
+    throw faults.error
+  } }
 })
 vi.mock('../src/win32.ts', async (importOriginal) => {
   const windows = await importOriginal<typeof import('../src/win32.ts')>()
   const actual = await import('node:fs/promises')
   return { ...windows, ensureDurableDirectoryWin32: (path: string) => actual.mkdir(path, { recursive: true }),
-    publishNewFileWin32: (source: string, target: string) => actual.link(source, target) }
+    publishNewFileWin32: async (source: string, target: string) => {
+      await actual.writeFile(target, await actual.readFile(source), { flag: 'wx' })
+      await actual.unlink(source)
+    } }
 })
 
 class Adapter extends SqliteSessionPersistence {
@@ -108,7 +112,8 @@ it('propagates routing directory read failures during create', async () => {
   await expect(storage.create(header)).rejects.toThrow('routing directory denied')
 })
 
-it.each(['linux', 'win32'])('publishes routing using the %s durable namespace', async (platform) => {
+const posix = String(process.platform) === 'openharmony' ? 'openharmony' : 'linux'
+it.each([posix, 'win32'])('publishes routing using the %s durable namespace', async (platform) => {
   const { root, storage } = await fixture()
   const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')
   if (descriptor === undefined) throw new Error('Missing platform descriptor')
@@ -117,7 +122,7 @@ it.each(['linux', 'win32'])('publishes routing using the %s durable namespace', 
     faults.directory = join(root, '.segments')
     await storage.publishRoute(header.id)
     await storage.publishRoute(header.id)
-    expect(faults.directorySyncs).toBe(platform === 'linux' ? 1 : 0)
+    expect(faults.directorySyncs).toBe(platform === 'win32' ? 0 : 1)
     expect(faults.directoryCloses).toBe(faults.directorySyncs)
   } finally { Object.defineProperty(process, 'platform', descriptor) }
 })
@@ -189,7 +194,7 @@ it('reports a database removed between routing validation and row inspection', a
 it('refuses a competing publication with a different identity', async () => {
   const { storage } = await fixture()
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
-  const link = vi.spyOn(await import('node:fs/promises'), 'link').mockImplementation(async (_source, target) => {
+  const link = vi.spyOn(await import('../src/publish.ts'), 'publishNewFile').mockImplementation(async (_source, target) => {
     await actual.writeFile(target, JSON.stringify({ id: 'wrong', database: '/wrong' }))
     throw Object.assign(new Error('race'), { code: 'EEXIST' })
   })

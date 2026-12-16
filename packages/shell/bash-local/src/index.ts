@@ -1,7 +1,7 @@
 /**
  * Local Service Provider for the bash capability seam over the subprocess
- * capability seam. Public commands run as `bash -c` in a provider-managed range
- * through `ctx.subprocess`; subclasses may reuse the same mechanics with an
+ * capability seam. Public commands run as `bash -c` or, on OpenHarmony,
+ * `/usr/bin/zsh -f -c` through `ctx.subprocess`; subclasses may supply an
  * explicit argv. This executor owns command defaulting, deadlines and cause
  * classification, the model-friendly terminal environment, and the model-facing
  * stdout/stderr merge for background reads. Execution policy belongs in
@@ -110,9 +110,23 @@ export class LocalBashExecutor extends ShellExecutor {
     super(ctx)
   }
 
-  /** Commands run through the declared PATH-resolved `bash` executable. */
+  /** Select the shell in the subprocess provider's execution environment, not the caller's. */
   override get program(): ShellProgram {
+    if (this.ctx.subprocess.executionPlatform === 'openharmony') {
+      return { dialect: 'zsh', executable: '/usr/bin/zsh' }
+    }
     return { dialect: 'bash', executable: 'bash' }
+  }
+
+  /**
+   * Build the same command for direct execution and sandbox confinement.
+   * @param command - shell source passed as one argument.
+   * @returns the executable and flags for this executor's dialect.
+   */
+  protected commandArgv(command: string): string[] {
+    const { dialect, executable } = this.program
+    if (dialect === 'zsh') return [executable, '-f', '-c', command]
+    return [executable, '-c', command]
   }
 
   /**
@@ -190,7 +204,7 @@ export class LocalBashExecutor extends ShellExecutor {
   }
 
   async execute(spec: ShellExecSpec): Promise<ShellExecution> {
-    return this.executeArgv(spec, [this.program.executable, '-c', spec.command])
+    return this.executeArgv(spec, this.commandArgv(spec.command))
   }
 
   /**
